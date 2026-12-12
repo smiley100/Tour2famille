@@ -1,0 +1,37 @@
+import { useStore } from './store';
+import { droits } from '../lib/perms';
+import { POSTES, type Data, type Poste, type Tour } from '../lib/types';
+import { nomMembre } from '../lib/rules';
+import { prenom } from '../lib/format';
+
+export function useApp() {
+  const s = useStore();
+  const d = droits(s.me);
+  const moi = s.me?.membre_id ? (s.data.membres.find((m) => m.id === s.me!.membre_id) ?? null) : null;
+  return { ...s, droits: d, moi };
+}
+
+export interface Responsable {
+  compteId: string;
+  nom: string;
+  telephone: string | null;
+}
+
+export function bureau(data: Data): Record<Poste, Responsable[]> & { admin: Responsable[] } {
+  const res = Object.fromEntries(POSTES.map((p) => [p, [] as Responsable[]])) as Record<Poste, Responsable[]> & { admin: Responsable[] };
+  res.admin = [];
+  for (const c of data.comptes) {
+    const m = c.membre_id ? data.membres.find((x) => x.id === c.membre_id) : null;
+    const r = { compteId: c.id, nom: m?.nom ?? c.nom, telephone: c.telephone || m?.telephone || null };
+    if (c.poste && c.poste_valide) res[c.poste].push(r);
+    if (c.est_admin) res.admin.push(r);
+  }
+  return res;
+}
+
+/** « Awa & Fatou » */
+export function binome(data: Data, t: Tour | null | undefined, court = true): string {
+  if (!t) return '';
+  const n = [t.hote_1, t.hote_2].filter(Boolean).map((id) => (court ? prenom(nomMembre(data, id)) : nomMembre(data, id)));
+  return n.length ? n.join(' & ') : 'binôme à tirer';
+}
