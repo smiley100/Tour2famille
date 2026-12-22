@@ -8,7 +8,7 @@ import { uuid } from '../lib/format';
 
 /**
  * Le magasin de données de l'application.
- *  - La base hébergée (Supabase) fait foi. Une copie des dernières données connues est gardée
+ *  - Le classeur Google (via son script « gardien ») fait foi. Une copie des dernières données connues est gardée
  *    sur le téléphone uniquement pour l'affichage hors connexion.
  *  - Chaque écriture est appliquée tout de suite à l'écran, mise dans une file d'attente
  *    (conservée sur le téléphone) puis envoyée au serveur dès que le réseau est là. Rien ne se perd.
@@ -23,6 +23,12 @@ export interface StoreState {
   pending: number;
   lastSync: string | null;
   loadError: string | null;
+  /** Raison technique de l'échec de chargement (« code » : code de la famille refusé). */
+  loadRaison: string | null;
+  /** La personne qui utilise ce téléphone (choisie dans la liste, sans compte). */
+  moiId: string | null;
+  /** Les écritures attendent une reconnexion au bureau. */
+  sessionExpiree: boolean;
 }
 
 interface Queued {
@@ -43,6 +49,9 @@ let state: StoreState = {
   pending: 0,
   lastSync: null,
   loadError: null,
+  loadRaison: null,
+  moiId: typeof localStorage === 'undefined' ? null : localStorage.getItem('tdf-moi'),
+  sessionExpiree: false,
 };
 const listeners = new Set<() => void>();
 let flushing = false;
@@ -118,8 +127,16 @@ export async function startStore(b: Backend, compteId: string | null) {
 }
 
 export function setCompteId(id: string | null) {
-  state = { ...state, compteId: id };
+  state = { ...state, compteId: id, sessionExpiree: false };
   recompute();
+  if (id) void flush();
+}
+
+/** « Qui es-tu ? » : retenu sur ce téléphone seulement. 'visiteuse' = ne pas redemander. */
+export function setMoi(id: string | null) {
+  if (id) localStorage.setItem('tdf-moi', id);
+  else localStorage.removeItem('tdf-moi');
+  set({ moiId: id });
 }
 
 function onOnline() {
@@ -138,9 +155,11 @@ export async function refresh() {
   try {
     server = await backend.loadAll();
     saveSnapshot();
-    recompute({ ready: true, online: true, lastSync: new Date().toISOString(), loadError: null });
+    recompute({ ready: true, online: true, lastSync: new Date().toISOString(), loadError: null, loadRaison: null });
   } catch (e) {
-    recompute({ ready: true, online: false, loadError: state.ready ? null : (e as Error).message });
+    const raison = (e as { raison?: string }).raison ?? null;
+    const dejaPret = state.ready && raison !== 'code';
+    recompute({ ready: dejaPret, online: raison === 'reseau' ? false : state.online, loadError: dejaPret ? null : (e as Error).message, loadRaison: raison });
   }
 }
 
@@ -167,31 +186,44 @@ export function mutate(op: Op | Op[], opts: { skipCheck?: boolean; message?: str
 }
 
 async function flush() {
-  if (!backend || flushing) return;
+  if (!backend || flushing || state.sessionExpiree) return;
   flushing = true;
   let wrote = false;
   try {
     while (queue.length > 0) {
-      const q = queue[0];
+      const lot = backend.runBatch ? queue.slice(0, 25) : queue.slice(0, 1);
+      let resultats: (string | null)[];
       try {
-        await backend.run(q.op);
-        wrote = true;
-        queue.shift();
-        saveQueue();
-        set({ pending: queue.length, online: true });
+        if (backend.runBatch) resultats = await backend.runBatch(lot.map((q) => q.op));
+        else {
+          try {
+            await backend.run(lot[0].op);
+            resultats = [null];
+          } catch (e) {
+            if (e instanceof BackendError && e.permanent) resultats = [e.message];
+            else throw e;
+          }
+        }
       } catch (e) {
-        if (e instanceof BackendError && e.permanent) {
-          queue.shift();
-          saveQueue();
-          recompute();
-          toast(`Modification refusée : ${e.message}`, 'error');
-          continue;
+        if ((e as { raison?: string }).raison === 'session') {
+          set({ sessionExpiree: true });
+          toast('Reconnecte-toi au bureau (onglet Famille) : tes modifications sont gardées en attendant.', 'error');
+          return;
         }
         set({ online: false });
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = setTimeout(() => void flush(), 8000);
         return;
       }
+      const envoyes = new Set(lot.map((q) => q.id));
+      queue = queue.filter((q) => !envoyes.has(q.id));
+      saveQueue();
+      resultats.forEach((r) => {
+        if (r) toast(`Modification refusée : ${r}`, 'error');
+        else wrote = true;
+      });
+      if (resultats.some(Boolean)) recompute();
+      set({ pending: queue.length, online: true });
     }
   } finally {
     flushing = false;

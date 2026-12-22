@@ -7,7 +7,8 @@ import { prenom } from '../lib/format';
 export function useApp() {
   const s = useStore();
   const d = droits(s.me);
-  const moi = s.me?.membre_id ? (s.data.membres.find((m) => m.id === s.me!.membre_id) ?? null) : null;
+  const moiId = s.me?.membre_id ?? s.moiId;
+  const moi = moiId ? (s.data.membres.find((m) => m.id === moiId) ?? null) : null;
   return { ...s, droits: d, moi };
 }
 

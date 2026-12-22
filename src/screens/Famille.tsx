@@ -3,14 +3,16 @@ import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
 import { useApp } from '../data/hooks';
-import { backendMode, loadJournal, mutate } from '../data/store';
+import { backendMode, loadJournal, mutate, setCompteId, setMoi } from '../data/store';
+import { changerCodeSecret, session } from '../data/sheets';
+import { BureauSheet, QuiEsTuSheet } from './Bienvenue';
 import { toast } from '../data/toast';
 import { aujourdhui, couleurAleatoire, dateHeure, telLien, uuid } from '../lib/format';
 import { classeur, telecharger, xlsx } from '../lib/export';
 import { trierMembres } from '../lib/rules';
 import { POSTES, POSTE_LABEL, type Compte, type JournalEntry, type Membre, type Poste } from '../lib/types';
 
-export function Famille({ onDeconnexion }: { onDeconnexion?: () => void }) {
+export function Famille() {
   const { data, droits } = useApp();
   const [ajout, setAjout] = useState(false);
   const [edition, setEdition] = useState<Membre | null>(null);
@@ -23,7 +25,7 @@ export function Famille({ onDeconnexion }: { onDeconnexion?: () => void }) {
     <>
       <EnTete titre="La famille 👭" sous={`${actives.length} membres`} />
       <div className="contenu remonte">
-        <MonCompte onDeconnexion={onDeconnexion} />
+        <MonCompte />
 
         {droits.admin && <Validations />}
 
@@ -108,69 +110,120 @@ export function Famille({ onDeconnexion }: { onDeconnexion?: () => void }) {
   );
 }
 
-function MonCompte({ onDeconnexion }: { onDeconnexion?: () => void }) {
-  const { me, moi, data } = useApp();
-  const [relier, setRelier] = useState(false);
+function MonCompte() {
+  const { me, moi, data, moiId } = useApp();
+  const [qui, setQui] = useState(false);
+  const [bureau, setBureau] = useState(false);
   const [poste, setPoste] = useState(false);
-  if (!me) return null;
-  const statutPoste = me.est_admin
-    ? 'Administratrice'
-    : me.poste && me.poste_valide
-      ? POSTE_LABEL[me.poste]
-      : me.poste_demande
-        ? `${POSTE_LABEL[me.poste_demande]} (en attente de validation)`
-        : 'Membre';
+  const [code, setCode] = useState(false);
+  const demo = backendMode() === 'demo';
+  const statut = !me
+    ? 'Membre'
+    : me.est_admin
+      ? 'Administratrice'
+      : me.poste && me.poste_valide
+        ? POSTE_LABEL[me.poste]
+        : me.poste_demande
+          ? `${POSTE_LABEL[me.poste_demande]} (en attente de validation)`
+          : 'Membre du bureau (poste à choisir)';
+  const changerNom = (id: string) => {
+    setMoi(id);
+    if (me && me.membre_id !== id) mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { membre_id: id } }, { skipCheck: true });
+    setQui(false);
+  };
   return (
     <section className="carte">
       <div className="ligne" style={{ background: 'none', padding: 0 }}>
-        <Avatar membre={moi} nom={me.nom} taille={52} />
+        <Avatar membre={moi} nom={moi?.nom ?? me?.nom ?? '?'} taille={52} />
         <div className="corps">
-          <div className="nom">{moi?.nom ?? me.nom}</div>
-          <div className="detail">{statutPoste}</div>
+          <div className="nom">{moi?.nom ?? me?.nom ?? (moiId === 'visiteuse' ? 'Visiteuse' : 'Tu n’as pas encore choisi ton nom')}</div>
+          <div className="detail">{statut}</div>
         </div>
-        {me.poste_demande && !me.poste_valide && !me.est_admin && <Pastille ton="peche">En attente</Pastille>}
+        {me?.poste_demande && !me.poste_valide && !me.est_admin && <Pastille ton="peche">En attente</Pastille>}
       </div>
       <div className="rangee" style={{ marginTop: 12 }}>
-        {!moi && (
-          <button className="btn btn-primaire btn-petit" onClick={() => setRelier(true)}>
-            Me relier à mon nom
+        {!demo && (
+          <button className={`btn ${moi ? 'btn-secondaire' : 'btn-primaire'} btn-petit`} onClick={() => setQui(true)}>
+            {moi ? 'Ce n’est pas moi' : 'Choisir mon nom'}
           </button>
         )}
-        {moi && (
-          <button className="btn btn-secondaire btn-petit" onClick={() => setRelier(true)}>
-            Changer de nom
+        {!demo && !me && (
+          <button className="btn btn-secondaire btn-petit" onClick={() => setBureau(true)}>
+            👑 Je fais partie du bureau
           </button>
         )}
-        {!me.est_admin && (
+        {!demo && me && !me.est_admin && (
           <button className="btn btn-secondaire btn-petit" onClick={() => setPoste(true)}>
-            {me.poste_demande ? 'Mon poste au bureau' : 'Je fais partie du bureau'}
+            Mon poste
           </button>
         )}
-        {onDeconnexion && (
-          <button className="btn btn-fantome btn-petit" onClick={onDeconnexion}>
-            Se déconnecter
+        {!demo && me && (
+          <button className="btn btn-secondaire btn-petit" onClick={() => setCode(true)}>
+            🔒 Changer mon code
           </button>
         )}
+        {!demo && me && (
+          <button
+            className="btn btn-fantome btn-petit"
+            onClick={() => {
+              session.deconnecter();
+              setCompteId(null);
+              toast('Tu n’es plus connectée au bureau sur ce téléphone.', 'info');
+            }}
+          >
+            Quitter l'espace bureau
+          </button>
+        )}
+        {demo && <p className="texte-doux petit">En démonstration, changez de rôle avec le bandeau orange en haut.</p>}
       </div>
-      <Panneau ouvert={relier} onFermer={() => setRelier(false)} titre="Qui es-tu dans la famille ?">
-        <ChoixNom
-          compte={me}
-          onChoisi={(id) => {
-            if (mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { membre_id: id } }, { skipCheck: true, message: 'Ton compte est relié à ton nom 💛' })) setRelier(false);
-          }}
-        />
-        {data.membres.length === 0 && <p className="texte-doux petit">La liste est vide : le secrétariat doit d'abord saisir les noms.</p>}
-      </Panneau>
-      <Panneau ouvert={poste} onFermer={() => setPoste(false)} titre="Mon poste au bureau">
-        <p className="texte-doux">L'administratrice valide chaque poste. En attendant, tu as les mêmes droits qu'une membre.</p>
-        <ChoixPoste
-          valeur={me.poste_demande}
-          onChange={(p) => {
-            if (mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { poste_demande: p } }, { skipCheck: true, message: p ? 'Demande envoyée à l’administratrice' : 'C’est noté' })) setPoste(false);
-          }}
-        />
-      </Panneau>
+      <QuiEsTuSheet ouvert={qui} onFermer={() => setQui(false)} onChoisi={changerNom} />
+      {!demo && <BureauSheet ouvert={bureau} onFermer={() => setBureau(false)} />}
+      {me && (
+        <Panneau ouvert={poste} onFermer={() => setPoste(false)} titre="Mon poste au bureau">
+          <p className="texte-doux">L'administratrice valide chaque poste. En attendant, tu as les mêmes droits qu'une membre.</p>
+          <ChoixPoste
+            valeur={me.poste_demande}
+            onChange={(p) => {
+              if (mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { poste_demande: p } }, { skipCheck: true, message: p ? 'Demande envoyée à l’administratrice' : 'C’est noté' })) setPoste(false);
+            }}
+          />
+        </Panneau>
+      )}
+      {me && <NouveauCode ouvert={code} onFermer={() => setCode(false)} compteId={me.id} pour="toi" />}
+      {data.membres.length === 0 && !me && <p className="texte-doux petit">La liste de la famille est vide : le secrétariat doit d'abord saisir les noms.</p>}
     </section>
+  );
+}
+
+/** Nouveau code secret à 4 chiffres (pour soi, ou donné par l'administratrice). */
+function NouveauCode({ ouvert, onFermer, compteId, pour }: { ouvert: boolean; onFermer: () => void; compteId: string; pour: string }) {
+  const [pin, setPin] = useState('');
+  const [attente, setAttente] = useState(false);
+  return (
+    <Panneau ouvert={ouvert} onFermer={onFermer} titre="🔒 Nouveau code secret">
+      <Champ label={`Nouveau code pour ${pour} (4 chiffres)`} aide={pour === 'toi' ? undefined : 'Donne-lui ce code par téléphone. Elle pourra le changer ensuite.'}>
+        <input className="input code-input" inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="••••" />
+      </Champ>
+      <button
+        className="btn btn-primaire btn-large"
+        disabled={pin.length !== 4 || attente}
+        onClick={async () => {
+          setAttente(true);
+          try {
+            await changerCodeSecret(compteId, pin);
+            toast('Nouveau code enregistré 🔒');
+            setPin('');
+            onFermer();
+          } catch (e) {
+            toast((e as Error).message, 'error');
+          } finally {
+            setAttente(false);
+          }
+        }}
+      >
+        Enregistrer le code
+      </button>
+    </Panneau>
   );
 }
 
@@ -189,31 +242,12 @@ export function ChoixPoste({ valeur, onChange }: { valeur: Poste | null; onChang
   );
 }
 
-export function ChoixNom({ compte, onChoisi }: { compte: Compte | null; onChoisi: (membreId: string) => void }) {
-  const { data } = useApp();
-  const [q, setQ] = useState('');
-  const pris = new Set(data.comptes.filter((c) => c.membre_id && c.id !== compte?.id).map((c) => c.membre_id));
-  const liste = trierMembres(data.membres.filter((m) => m.active && m.nom.toLowerCase().includes(q.trim().toLowerCase())));
-  return (
-    <div className="liste">
-      <input className="input" placeholder="🔍 Chercher mon nom" value={q} onChange={(e) => setQ(e.target.value)} />
-      {liste.map((m) => (
-        <button key={m.id} className="ligne cliquable" disabled={pris.has(m.id)} style={pris.has(m.id) ? { opacity: 0.5 } : undefined} onClick={() => onChoisi(m.id)}>
-          <Avatar membre={m} taille={38} />
-          <div className="corps nom">{m.nom}</div>
-          {pris.has(m.id) ? <Pastille ton="gris">Déjà reliée</Pastille> : <span className="gras" style={{ color: 'var(--rose-dark)' }}>C'est moi</span>}
-        </button>
-      ))}
-      {liste.length === 0 && <p className="texte-doux">Ton nom n'est pas dans la liste ? Appelle le secrétariat pour qu'il t'ajoute.</p>}
-    </div>
-  );
-}
-
 function Validations() {
   const { data } = useApp();
   const enAttente = data.comptes.filter((c) => c.poste_demande && !(c.poste === c.poste_demande && c.poste_valide) && !c.est_admin);
   const [tous, setTous] = useState(false);
   const [edite, setEdite] = useState<Compte | null>(null);
+  const [codePour, setCodePour] = useState<Compte | null>(null);
   const nomDe = (c: Compte) => (c.membre_id ? data.membres.find((m) => m.id === c.membre_id)?.nom : null) ?? c.nom;
   const maj = (c: Compte, patch: Partial<Compte>, message: string) => mutate({ kind: 'update', table: 'comptes', key: { id: c.id }, patch }, { message });
   return (
@@ -257,7 +291,7 @@ function Validations() {
                 <div className="nom">{nomDe(c)}</div>
                 <div className="detail">
                   {c.est_admin ? 'Administratrice' : c.poste && c.poste_valide ? POSTE_LABEL[c.poste] : 'Membre'}
-                  {c.email ? ` · ${c.email}` : ''}
+                  {c.telephone ? ` · ${c.telephone}` : ''}
                 </div>
               </div>
               <span className="btn-crayon">✏️</span>
@@ -296,6 +330,17 @@ function Validations() {
                 ))}
               </select>
             </div>
+            {backendMode() !== 'demo' && (
+              <button
+                className="btn btn-secondaire"
+                onClick={() => {
+                  setCodePour(edite);
+                  setEdite(null);
+                }}
+              >
+                🔒 Donner un nouveau code secret
+              </button>
+            )}
             {!edite.est_admin && (
               <button
                 className="btn btn-secondaire"
@@ -310,6 +355,7 @@ function Validations() {
           </>
         )}
       </Panneau>
+      {codePour && <NouveauCode ouvert onFermer={() => setCodePour(null)} compteId={codePour.id} pour={nomDe(codePour)} />}
     </Bloc>
   );
 }

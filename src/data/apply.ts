@@ -1,5 +1,5 @@
 import { amendeRetard, estHote, participants } from '../lib/rules';
-import { heure, uuid } from '../lib/format';
+import { heure, uuid } from '../lib/base';
 import { TABLE_KEYS, type Amende, type Data, type Op, type Presence, type TableName, type Tour } from '../lib/types';
 
 export interface ApplyCtx {

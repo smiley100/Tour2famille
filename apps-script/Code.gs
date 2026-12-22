@@ -1,0 +1,1009 @@
+/**
+ * 🌺 Tour de famille : le « gardien » du classeur Google Sheets.
+ *
+ * NE PAS MODIFIER À LA MAIN : ce fichier est fabriqué par « npm run build:script »
+ * à partir de src/server/ (les mêmes règles que l'application, testées).
+ *
+ * Installation : voir le README (Extensions > Apps Script, coller ce fichier, menu « Tour de famille > Installer »).
+ */
+"use strict";
+var TDF = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // src/server/appsscript.ts
+  var appsscript_exports = {};
+  __export(appsscript_exports, {
+    afficherCode: () => afficherCode,
+    doGet: () => doGet,
+    doPost: () => doPost,
+    installer: () => installer,
+    nouveauCode: () => nouveauCode,
+    onOpen: () => onOpen,
+    sauvegarde: () => sauvegarde
+  });
+
+  // src/lib/rules.ts
+  function minutes(hhmm) {
+    if (!hhmm) return 0;
+    const [h, m] = hhmm.split(":").map(Number);
+    return h * 60 + (m || 0);
+  }
+  function amendeRetard(arrivee, heureDebutTour, r) {
+    if (!arrivee) return 0;
+    const debut = minutes(heureDebutTour || r.heure_debut);
+    const limite = debut + (minutes(r.heure_limite) - minutes(r.heure_debut));
+    const a = minutes(arrivee);
+    if (a <= debut) return 0;
+    if (a <= limite) return r.amende_retard_1;
+    return r.amende_retard_2;
+  }
+  function estHote(tour, membreId) {
+    return !!tour && (tour.hote_1 === membreId || tour.hote_2 === membreId);
+  }
+  function membreALaDate(m, date) {
+    return m.date_entree <= date && (m.date_sortie === null || m.date_sortie > date) && (m.active || m.date_sortie !== null);
+  }
+  function participants(data, tour) {
+    const parId = new Map(data.membres.map((m) => [m.id, m]));
+    if (tour.statut === "termine") {
+      const ids = new Set(data.presences.filter((p) => p.tour_id === tour.id && p.statut).map((p) => p.membre_id));
+      for (const h of [tour.hote_1, tour.hote_2]) if (h) ids.add(h);
+      return trierMembres([...ids].map((id) => parId.get(id)).filter((m) => !!m));
+    }
+    const liste = data.membres.filter((m) => membreALaDate(m, tour.date) || estHote(tour, m.id));
+    return trierMembres(liste);
+  }
+  function trierMembres(ms) {
+    return [...ms].sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+  }
+
+  // src/lib/base.ts
+  function heure(hhmm) {
+    if (!hhmm) return "";
+    const [h, m] = hhmm.split(":");
+    return `${Number(h)}h${m}`;
+  }
+  function uuid() {
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : r & 3 | 8).toString(16);
+    });
+  }
+
+  // src/lib/types.ts
+  var POSTES = ["presidence", "secretariat", "tresorerie", "ambiance", "communication"];
+  var DEFAULT_REGLAGES = {
+    id: 1,
+    heure_debut: "13:00",
+    heure_limite: "13:30",
+    amende_retard_1: 250,
+    amende_retard_2: 500,
+    montant_cotisation: null,
+    amende_absences: null
+  };
+  var EMPTY_DATA = {
+    membres: [],
+    comptes: [],
+    tours: [],
+    presences: [],
+    cotisations: [],
+    amendes: [],
+    demandes: [],
+    annonces: [],
+    reglages: DEFAULT_REGLAGES
+  };
+  var TABLE_KEYS = {
+    membres: ["id"],
+    comptes: ["id"],
+    tours: ["id"],
+    presences: ["tour_id", "membre_id"],
+    cotisations: ["tour_id", "membre_id"],
+    amendes: ["id"],
+    demandes: ["id"],
+    annonces: ["id"],
+    reglages: ["id"]
+  };
+
+  // src/data/apply.ts
+  function matches(row, key) {
+    return Object.entries(key).every(([k, v]) => row[k] === v);
+  }
+  function keyOf(table, row) {
+    const key = {};
+    for (const k of TABLE_KEYS[table]) key[k] = row[k];
+    return key;
+  }
+  function listOf(data, table) {
+    return data[table];
+  }
+  function withList(data, table, list) {
+    return { ...data, [table]: list };
+  }
+  function applyOp(data, op, ctx) {
+    switch (op.kind) {
+      case "insert":
+      case "upsert": {
+        if (op.table === "reglages") return { ...data, reglages: { ...data.reglages, ...op.row } };
+        const key = keyOf(op.table, op.row);
+        const list = listOf(data, op.table);
+        const idx = list.findIndex((r) => matches(r, key));
+        let next;
+        if (idx >= 0) {
+          if (op.kind === "insert") return data;
+          next = [...list];
+          next[idx] = { ...list[idx], ...op.row };
+        } else {
+          next = [...list, { ...defaults(op.table, ctx), ...op.row }];
+        }
+        return afterWrite(withList(data, op.table, next), op.table, idx >= 0 ? list[idx] : null, op.row, ctx);
+      }
+      case "update": {
+        if (op.table === "reglages") return { ...data, reglages: { ...data.reglages, ...op.patch } };
+        const list = listOf(data, op.table);
+        const idx = list.findIndex((r) => matches(r, op.key));
+        if (idx < 0) return data;
+        const next = [...list];
+        const before = list[idx];
+        let after = { ...before, ...op.patch };
+        if (op.table === "demandes" && op.patch.statut && op.patch.statut !== before.statut) {
+          after = { ...after, decidee_par: ctx.compteId, date_decision: ctx.now };
+        }
+        next[idx] = after;
+        return afterWrite(withList(data, op.table, next), op.table, before, after, ctx);
+      }
+      case "rpc":
+        if (op.fn === "commencer_seance") return commencerSeance(data, op.args.p_tour, ctx);
+        if (op.fn === "terminer_tour") return terminerTour(data, op.args.p_tour, ctx);
+        return data;
+    }
+  }
+  function defaults(table, ctx) {
+    switch (table) {
+      case "amendes":
+        return { payee: false, annulee: false, date_paiement: null, motif_annulation: null, tour_id: null, saisie_par: ctx.compteId, created_at: ctx.now };
+      case "demandes":
+        return { statut: "en_attente", decidee_par: null, date_decision: null, commentaire: null, tours: [], created_at: ctx.now };
+      case "cotisations":
+        return { saisie_par: ctx.compteId, date_paiement: null };
+      case "presences":
+        return { heure_arrivee: null, updated_at: ctx.now };
+      case "annonces":
+        return { archivee: false, created_at: ctx.now };
+      case "membres":
+        return { active: true, date_sortie: null, created_at: ctx.now };
+      case "tours":
+        return { statut: "a_venir", programme_ambiance: null, compte_rendu: null, montant_cotisation_applique: null, motif_annulation: null, created_at: ctx.now };
+      case "comptes":
+        return { poste: null, poste_valide: false, est_admin: false, created_at: ctx.now };
+      default:
+        return {};
+    }
+  }
+  function afterWrite(data, table, _before, after, ctx) {
+    if (table === "presences") {
+      return syncAmendeRetard(data, after.tour_id, after.membre_id, ctx);
+    }
+    return data;
+  }
+  function syncAmendeRetard(data, tourId, membreId, ctx) {
+    const tour = data.tours.find((t) => t.id === tourId);
+    const p = data.presences.find((x) => x.tour_id === tourId && x.membre_id === membreId);
+    if (!tour || !p) return data;
+    const montant = estHote(tour, membreId) || p.statut !== "presente" ? 0 : amendeRetard(p.heure_arrivee, tour.heure_debut, data.reglages);
+    const idx = data.amendes.findIndex((a) => a.tour_id === tourId && a.membre_id === membreId && a.type === "retard" && !a.annulee);
+    const existing = idx >= 0 ? data.amendes[idx] : null;
+    if (existing == null ? void 0 : existing.payee) return data;
+    const motif = `Retard : arrivée à ${heure(p.heure_arrivee)}`;
+    const amendes = [...data.amendes];
+    if (montant === 0) {
+      if (!existing) return data;
+      amendes[idx] = { ...existing, annulee: true, motif_annulation: "Heure d'arrivée corrigée" };
+    } else if (existing) {
+      if (existing.montant === montant && existing.motif === motif) return data;
+      amendes[idx] = { ...existing, montant, motif };
+    } else {
+      const a = {
+        id: uuid(),
+        membre_id: membreId,
+        tour_id: tourId,
+        type: "retard",
+        montant,
+        motif,
+        payee: false,
+        date_paiement: null,
+        annulee: false,
+        motif_annulation: null,
+        saisie_par: ctx.compteId,
+        created_at: ctx.now
+      };
+      amendes.push(a);
+    }
+    return { ...data, amendes };
+  }
+  function setTour(data, tourId, patch) {
+    return { ...data, tours: data.tours.map((t) => t.id === tourId ? { ...t, ...patch } : t) };
+  }
+  function upsertPresence(data, p) {
+    const idx = data.presences.findIndex((x) => x.tour_id === p.tour_id && x.membre_id === p.membre_id);
+    const presences = [...data.presences];
+    if (idx >= 0) presences[idx] = p;
+    else presences.push(p);
+    return { ...data, presences };
+  }
+  function commencerSeance(data, tourId, ctx) {
+    const tour = data.tours.find((t) => t.id === tourId);
+    if (!tour || tour.statut === "termine" || tour.statut === "annule") return data;
+    let d = tour.statut === "a_venir" ? setTour(data, tourId, { statut: "en_cours" }) : data;
+    for (const h of [tour.hote_1, tour.hote_2]) {
+      if (!h) continue;
+      if (d.presences.some((p) => p.tour_id === tourId && p.membre_id === h)) continue;
+      d = upsertPresence(d, { tour_id: tourId, membre_id: h, statut: "presente", heure_arrivee: tour.heure_debut, updated_at: ctx.now });
+    }
+    return d;
+  }
+  function terminerTour(data, tourId, ctx) {
+    var _a;
+    const tour = data.tours.find((t) => t.id === tourId);
+    if (!tour || tour.statut === "termine" || tour.statut === "annule") return data;
+    let d = data;
+    for (const m of participants(data, tour)) {
+      const p = d.presences.find((x) => x.tour_id === tourId && x.membre_id === m.id);
+      if (estHote(tour, m.id)) {
+        if (!(p == null ? void 0 : p.statut)) d = upsertPresence(d, { tour_id: tourId, membre_id: m.id, statut: "presente", heure_arrivee: tour.heure_debut, updated_at: ctx.now });
+      } else if (!(p == null ? void 0 : p.statut)) {
+        d = upsertPresence(d, { tour_id: tourId, membre_id: m.id, statut: "absente", heure_arrivee: null, updated_at: ctx.now });
+      }
+    }
+    return setTour(d, tourId, {
+      statut: "termine",
+      montant_cotisation_applique: (_a = tour.montant_cotisation_applique) != null ? _a : data.reglages.montant_cotisation
+    });
+  }
+
+  // src/lib/perms.ts
+  function droits(c) {
+    const admin = !!(c == null ? void 0 : c.est_admin);
+    const has = (p) => admin || !!c && c.poste === p && c.poste_valide;
+    const d = {
+      admin,
+      presidence: has("presidence"),
+      secretariat: has("secretariat"),
+      tresorerie: has("tresorerie"),
+      ambiance: has("ambiance"),
+      communication: has("communication")
+    };
+    return { ...d, bureau: Object.values(d).some(Boolean) };
+  }
+  var CHAMPS_PRESIDENCE = ["numero", "date", "heure_debut", "lieu", "hote_1", "hote_2", "statut", "motif_annulation", "montant_cotisation_applique"];
+  function peutEcrire(c, op) {
+    const d = droits(c);
+    if (!c) return "Connectez-vous pour modifier.";
+    if (d.admin) return null;
+    const refus = (poste) => `Seule la ${poste} peut faire cette modification.`;
+    if (op.kind === "rpc") return d.presidence || d.secretariat || d.tresorerie ? null : refus("présidence, le secrétariat ou la trésorerie");
+    switch (op.table) {
+      case "membres":
+        return d.secretariat ? null : refus("secrétariat");
+      case "presences":
+        return d.secretariat ? null : refus("secrétariat");
+      case "cotisations":
+      case "amendes":
+      case "demandes":
+      case "reglages":
+        return d.tresorerie ? null : refus("trésorerie");
+      case "annonces":
+        return d.communication ? null : refus("communication");
+      case "comptes": {
+        const row = op.kind === "update" ? { ...op.patch, id: op.key.id } : op.row;
+        if (row.id !== c.id) return "Seule l'administratrice peut modifier les comptes des autres.";
+        if ("poste" in row || "poste_valide" in row || "est_admin" in row) {
+          if (op.kind !== "insert" || row.poste || row.poste_valide || row.est_admin)
+            return "Seule l'administratrice valide les postes du bureau.";
+        }
+        return null;
+      }
+      case "tours": {
+        if (op.kind !== "update") return d.presidence ? null : refus("présidence");
+        const champs = Object.keys(op.patch);
+        if (champs.some((k) => CHAMPS_PRESIDENCE.includes(k)) && !d.presidence) return refus("présidence");
+        if (champs.includes("programme_ambiance") && !d.ambiance) return refus("équipe d'ambiance");
+        if (champs.includes("compte_rendu") && !d.secretariat) return refus("secrétariat");
+        return null;
+      }
+    }
+    return null;
+  }
+
+  // src/server/schema.ts
+  var SCHEMA = {
+    membres: [["id", "s"], ["nom", "s"], ["telephone", "s"], ["couleur", "s"], ["active", "b"], ["date_entree", "s"], ["date_sortie", "s"], ["created_at", "s"]],
+    comptes: [["id", "s"], ["membre_id", "s"], ["nom", "s"], ["telephone", "s"], ["email", "s"], ["poste_demande", "s"], ["poste", "s"], ["poste_valide", "b"], ["est_admin", "b"], ["created_at", "s"]],
+    tours: [
+      ["id", "s"],
+      ["numero", "n"],
+      ["date", "s"],
+      ["heure_debut", "s"],
+      ["lieu", "s"],
+      ["hote_1", "s"],
+      ["hote_2", "s"],
+      ["statut", "s"],
+      ["programme_ambiance", "s"],
+      ["compte_rendu", "s"],
+      ["montant_cotisation_applique", "n"],
+      ["motif_annulation", "s"],
+      ["created_at", "s"]
+    ],
+    presences: [["tour_id", "s"], ["membre_id", "s"], ["statut", "s"], ["heure_arrivee", "s"], ["updated_at", "s"]],
+    cotisations: [["tour_id", "s"], ["membre_id", "s"], ["montant", "n"], ["payee", "b"], ["date_paiement", "s"], ["saisie_par", "s"]],
+    amendes: [
+      ["id", "s"],
+      ["membre_id", "s"],
+      ["tour_id", "s"],
+      ["type", "s"],
+      ["montant", "n"],
+      ["motif", "s"],
+      ["payee", "b"],
+      ["date_paiement", "s"],
+      ["annulee", "b"],
+      ["motif_annulation", "s"],
+      ["saisie_par", "s"],
+      ["created_at", "s"]
+    ],
+    demandes: [
+      ["id", "s"],
+      ["membre_id", "s"],
+      ["type", "s"],
+      ["tours", "j"],
+      ["motif", "s"],
+      ["statut", "s"],
+      ["decidee_par", "s"],
+      ["date_decision", "s"],
+      ["commentaire", "s"],
+      ["created_at", "s"]
+    ],
+    annonces: [["id", "s"], ["texte", "s"], ["auteur", "s"], ["archivee", "b"], ["created_at", "s"]],
+    reglages: [["id", "n"], ["heure_debut", "s"], ["heure_limite", "s"], ["amende_retard_1", "n"], ["amende_retard_2", "n"], ["montant_cotisation", "n"], ["amende_absences", "n"]]
+  };
+  var JOURNAL_COLS = ["id", "created_at", "auteur_id", "auteur_nom", "action", "table_nom", "ligne_id", "ancienne", "nouvelle"];
+  var CODES_COLS = ["compte_id", "telephone", "sel", "hash", "created_at"];
+  var ENUMS = {
+    "presences.statut": ["presente", "absente", null],
+    "tours.statut": ["a_venir", "en_cours", "termine", "annule"],
+    "amendes.type": ["retard", "absences", "autre"],
+    "demandes.type": ["permission", "autre"],
+    "demandes.statut": ["en_attente", "acceptee", "refusee"],
+    "comptes.poste": ["presidence", "secretariat", "tresorerie", "ambiance", "communication", null],
+    "comptes.poste_demande": ["presidence", "secretariat", "tresorerie", "ambiance", "communication", null]
+  };
+  var SERVEUR_SEUL = ["saisie_par", "decidee_par", "date_decision"];
+  var OBLIGATOIRES = {
+    membres: ["nom"],
+    tours: ["numero", "date"],
+    amendes: ["membre_id", "type"],
+    demandes: ["membre_id"],
+    annonces: ["texte"]
+  };
+  function convertir(v, t) {
+    if (t === "b") return v === true || v === "oui" || v === "TRUE" || v === "true" || v === 1;
+    if (t === "j") {
+      let x = v;
+      if (typeof x === "string") {
+        try {
+          x = x ? JSON.parse(x) : [];
+        } catch {
+          x = [];
+        }
+      }
+      return Array.isArray(x) ? x.filter((e) => typeof e === "string") : [];
+    }
+    if (v === null || v === void 0 || v === "") return null;
+    if (t === "n") {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    if (v instanceof Date) return v.toISOString();
+    return String(v).slice(0, 5e3);
+  }
+  function ligneDepuisCellules(table, cellules) {
+    const row = {};
+    SCHEMA[table].forEach(([c, t], i) => row[c] = convertir(cellules[i], t));
+    return row;
+  }
+  function cellulesDepuisLigne(table, row) {
+    return SCHEMA[table].map(([c, t]) => versCellule(row[c], t));
+  }
+  function versCellule(v, t) {
+    if (v === null || v === void 0) return "";
+    if (t === "b") return v ? "oui" : "non";
+    if (t === "n") return typeof v === "number" ? v : Number(v);
+    if (t === "j") return "'" + JSON.stringify(v);
+    return "'" + String(v);
+  }
+  function cleDe(table, row) {
+    return TABLE_KEYS[table].map((k) => {
+      var _a;
+      return String((_a = row[k]) != null ? _a : "");
+    }).join("/");
+  }
+  function nettoyerChamps(table, src, partiel) {
+    var _a;
+    if (!src || typeof src !== "object" || Array.isArray(src)) return "Données invalides.";
+    const cols = new Map(SCHEMA[table]);
+    const out = {};
+    for (const [k, v] of Object.entries(src)) {
+      const t = cols.get(k);
+      if (!t || SERVEUR_SEUL.includes(k)) continue;
+      const val = convertir(v, t);
+      const e = ENUMS[`${table}.${k}`];
+      if (e && !e.includes(val)) return `Valeur non autorisée pour ${k}.`;
+      out[k] = val;
+    }
+    if (!partiel) {
+      for (const k of (_a = OBLIGATOIRES[table]) != null ? _a : []) {
+        if (out[k] === null || out[k] === void 0 || out[k] === "") return `Il manque : ${k}.`;
+      }
+    }
+    return out;
+  }
+  function nettoyerOp(op) {
+    if (!op || typeof op !== "object") return "Écriture invalide.";
+    const o = op;
+    if (o.kind === "rpc") {
+      const args = o.args;
+      if (o.fn !== "commencer_seance" && o.fn !== "terminer_tour" || typeof (args == null ? void 0 : args.p_tour) !== "string") return "Action inconnue.";
+      return { kind: "rpc", fn: o.fn, args: { p_tour: args.p_tour } };
+    }
+    const table = o.table;
+    if (!(table in SCHEMA)) return "Table inconnue.";
+    const cles = TABLE_KEYS[table];
+    if (o.kind === "insert" || o.kind === "upsert") {
+      if (table === "comptes") return "Les comptes se créent par l’inscription au bureau.";
+      const row = nettoyerChamps(table, o.row, o.kind === "upsert");
+      if (typeof row === "string") return row;
+      if (table === "reglages") row.id = 1;
+      if (cles.some((k) => row[k] === null || row[k] === void 0 || row[k] === "")) return "Identifiant manquant.";
+      return { kind: o.kind, table, row };
+    }
+    if (o.kind === "update") {
+      const key = o.key;
+      if (!key || cles.some((k) => typeof key[k] !== "string" && typeof key[k] !== "number")) return "Identifiant manquant.";
+      const patch = nettoyerChamps(table, o.patch, true);
+      if (typeof patch === "string") return patch;
+      for (const k of cles) delete patch[k];
+      const k2 = {};
+      for (const k of cles) k2[k] = table === "reglages" ? 1 : key[k];
+      return { kind: "update", table, key: k2, patch };
+    }
+    return "Écriture invalide.";
+  }
+  function reglagesDepuis(o) {
+    const x = o != null ? o : {};
+    const n = (v, d) => typeof v === "number" ? v : d;
+    return {
+      id: 1,
+      heure_debut: typeof x.heure_debut === "string" && x.heure_debut ? x.heure_debut.slice(0, 5) : "13:00",
+      heure_limite: typeof x.heure_limite === "string" && x.heure_limite ? x.heure_limite.slice(0, 5) : "13:30",
+      amende_retard_1: n(x.amende_retard_1, 250),
+      amende_retard_2: n(x.amende_retard_2, 500),
+      montant_cotisation: n(x.montant_cotisation, null),
+      amende_absences: n(x.amende_absences, null)
+    };
+  }
+
+  // src/server/core.ts
+  var DUREE_SESSION = 2 * 365 * 24 * 3600 * 1e3;
+  var MAX_ECHECS = 5;
+  var MAX_OPS = 50;
+  var err = (erreur, message) => ({ ok: false, erreur, message });
+  function normaliserTel(t) {
+    const d = String(t != null ? t : "").replace(/\D/g, "");
+    return d.length > 9 ? d.slice(-9) : d;
+  }
+  function normaliserCode(c) {
+    return String(c != null ? c : "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  }
+  function egal(a, b) {
+    if (a.length !== b.length) return false;
+    let x = 0;
+    for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return x === 0;
+  }
+  function creerJeton(st, compteId, maintenant = Date.now()) {
+    const exp = String(maintenant + DUREE_SESSION);
+    return `${compteId}.${exp}.${st.hmac(compteId + "." + exp, st.propriete("SECRET"))}`;
+  }
+  function lireJeton(st, jeton) {
+    if (typeof jeton !== "string") return null;
+    const [id, exp, sig] = jeton.split(".");
+    if (!id || !exp || !sig) return null;
+    if (!egal(sig, st.hmac(id + "." + exp, st.propriete("SECRET")))) return null;
+    if (Number(exp) < Date.now()) return null;
+    return id;
+  }
+  function hashPin(st, sel, pin) {
+    return st.sha256(sel + ":" + pin);
+  }
+  var pinValide = (p) => typeof p === "string" && /^\d{4}$/.test(p);
+  function differences(avant, apres) {
+    var _a;
+    const res = [];
+    for (const table of Object.keys(TABLE_KEYS)) {
+      if (table === "reglages") {
+        if (JSON.stringify(avant.reglages) !== JSON.stringify(apres.reglages)) {
+          res.push({ table, avant: avant.reglages, apres: apres.reglages });
+        }
+        continue;
+      }
+      const idx = /* @__PURE__ */ new Map();
+      const objs = /* @__PURE__ */ new Map();
+      for (const r of avant[table]) {
+        const k = cleDe(table, r);
+        idx.set(k, JSON.stringify(r));
+        objs.set(k, r);
+      }
+      for (const r of apres[table]) {
+        const k = cleDe(table, r);
+        const j = JSON.stringify(r);
+        if (idx.get(k) !== j) res.push({ table, avant: (_a = objs.get(k)) != null ? _a : null, apres: r });
+      }
+    }
+    return res;
+  }
+  function nomAuteur(data, c) {
+    var _a;
+    if (!c) return "Système";
+    const m = c.membre_id ? data.membres.find((x) => x.id === c.membre_id) : null;
+    return (_a = m == null ? void 0 : m.nom) != null ? _a : c.nom;
+  }
+  function enregistrer(st, avant, apres, auteur) {
+    var _a;
+    const diff = differences(avant, apres);
+    if (diff.length === 0) return 0;
+    const parTable = /* @__PURE__ */ new Map();
+    for (const d of diff) parTable.set(d.table, [...(_a = parTable.get(d.table)) != null ? _a : [], d.apres]);
+    for (const [t, lignes2] of parTable) st.ecrire(t, lignes2);
+    const now = st.maintenant();
+    const nom = nomAuteur(apres, auteur);
+    st.journaliser(
+      diff.map((d) => {
+        var _a2;
+        return {
+          created_at: now,
+          auteur_id: (_a2 = auteur == null ? void 0 : auteur.id) != null ? _a2 : null,
+          auteur_nom: nom,
+          action: d.avant ? "update" : "insert",
+          table_nom: d.table,
+          ligne_id: cleDe(d.table, d.apres),
+          ancienne: d.avant,
+          nouvelle: d.apres
+        };
+      })
+    );
+    st.nouvelleVersion();
+    return diff.length;
+  }
+  function traiter(req, st) {
+    var _a;
+    try {
+      if (!req || typeof req !== "object") return err("requete", "Demande invalide.");
+      const r = req;
+      if (r.action === "ping") return { ok: true, app: "tour-de-famille" };
+      const attendu = normaliserCode(st.propriete("CODE_FAMILLE"));
+      if (!attendu || !egal(normaliserCode(r.code), attendu)) return err("code", "Le code de la famille est incorrect.");
+      switch (r.action) {
+        case "version":
+          return { ok: true, version: st.version() };
+        case "charger":
+          return { ok: true, version: st.version(), data: st.lire() };
+        case "journal":
+          return { ok: true, journal: st.lireJournal(r.tout === true) };
+        case "connexion":
+          return connexion(st, r);
+        case "inscription":
+          return st.verrou(() => inscription(st, r));
+        case "pin":
+          return st.verrou(() => changerPin(st, r));
+        case "ecrire":
+          return st.verrou(() => ecrire(st, r));
+        default:
+          return err("requete", "Action inconnue.");
+      }
+    } catch (e) {
+      return err("serveur", "Erreur du serveur : " + ((_a = e == null ? void 0 : e.message) != null ? _a : String(e)));
+    }
+  }
+  function connexion(st, r) {
+    const tel = normaliserTel(r.telephone);
+    const cle = "tel:" + tel;
+    if (st.echecs(cle) >= MAX_ECHECS) return err("bloque", "Trop d’essais. Attends 15 minutes ou appelle l’administratrice.");
+    const code = st.lireCodes().find((c) => c.telephone === tel);
+    if (!code || !pinValide(r.pin) || !egal(code.hash, hashPin(st, code.sel, r.pin))) {
+      st.noterEchec(cle);
+      return err("identifiants", "Numéro ou code secret incorrect.");
+    }
+    st.effacerEchecs(cle);
+    return { ok: true, compteId: code.compte_id, jeton: creerJeton(st, code.compte_id) };
+  }
+  function inscription(st, r) {
+    var _a, _b, _c, _d, _e;
+    const tel = normaliserTel(r.telephone);
+    if (tel.length < 7) return err("donnees", "Numéro de téléphone invalide.");
+    if (!pinValide(r.pin)) return err("donnees", "Le code secret doit avoir 4 chiffres.");
+    const poste = (_a = r.poste_demande) != null ? _a : null;
+    if (poste !== null && !POSTES.includes(poste)) return err("donnees", "Poste inconnu.");
+    const data = st.lire();
+    const membre = typeof r.membre_id === "string" ? data.membres.find((m) => m.id === r.membre_id) : void 0;
+    const nom = ((_c = membre == null ? void 0 : membre.nom) != null ? _c : String((_b = r.nom) != null ? _b : "")).trim().slice(0, 100);
+    if (!nom) return err("donnees", "Indique ton nom.");
+    if (st.lireCodes().some((c) => c.telephone === tel)) return err("existe", "Ce numéro a déjà un compte : utilise « J’ai déjà mon code ».");
+    if (membre && data.comptes.some((c) => c.membre_id === membre.id)) return err("existe", `${membre.nom} a déjà un compte au bureau.`);
+    const id = uuid();
+    const now = st.maintenant();
+    const compte = {
+      id,
+      membre_id: (_d = membre == null ? void 0 : membre.id) != null ? _d : null,
+      nom,
+      telephone: String((_e = r.telephone) != null ? _e : "").trim().slice(0, 30),
+      email: null,
+      poste_demande: poste,
+      poste: null,
+      poste_valide: false,
+      est_admin: !data.comptes.some((c) => c.est_admin),
+      // le tout premier compte est l'administratrice
+      created_at: now
+    };
+    const sel = uuid();
+    st.ecrireCode({ compte_id: id, telephone: tel, sel, hash: hashPin(st, sel, r.pin), created_at: now });
+    enregistrer(st, data, { ...data, comptes: [...data.comptes, compte] }, compte);
+    return { ok: true, compteId: id, jeton: creerJeton(st, id), admin: compte.est_admin };
+  }
+  function changerPin(st, r) {
+    var _a, _b, _c;
+    const auteurId = lireJeton(st, r.jeton);
+    if (!auteurId) return err("session", "Reconnecte-toi au bureau.");
+    const data = st.lire();
+    const auteur = data.comptes.find((c) => c.id === auteurId);
+    const cible = String((_a = r.compte_id) != null ? _a : auteurId);
+    if (!auteur || cible !== auteurId && !auteur.est_admin) return err("droits", "Seule l'administratrice peut changer le code d'une autre personne.");
+    if (!pinValide(r.pin)) return err("donnees", "Le code secret doit avoir 4 chiffres.");
+    const code = st.lireCodes().find((c) => c.compte_id === cible);
+    const compte = data.comptes.find((c) => c.id === cible);
+    if (!compte) return err("donnees", "Compte introuvable.");
+    const sel = uuid();
+    st.ecrireCode({
+      compte_id: cible,
+      telephone: (_b = code == null ? void 0 : code.telephone) != null ? _b : normaliserTel(compte.telephone),
+      sel,
+      hash: hashPin(st, sel, r.pin),
+      created_at: st.maintenant()
+    });
+    st.effacerEchecs("tel:" + ((_c = code == null ? void 0 : code.telephone) != null ? _c : ""));
+    st.journaliser([
+      { created_at: st.maintenant(), auteur_id: auteurId, auteur_nom: nomAuteur(data, auteur), action: "code secret changé", table_nom: "comptes", ligne_id: cible, ancienne: null, nouvelle: null }
+    ]);
+    return { ok: true };
+  }
+  function ecrire(st, r) {
+    var _a;
+    const compteId = lireJeton(st, r.jeton);
+    if (!compteId) return err("session", "Reconnecte-toi au bureau (onglet Famille).");
+    const avant = st.lire();
+    const compte = (_a = avant.comptes.find((c) => c.id === compteId)) != null ? _a : null;
+    if (!compte) return err("session", "Compte introuvable. Reconnecte-toi au bureau.");
+    const ops = Array.isArray(r.ops) ? r.ops.slice(0, MAX_OPS) : [];
+    let data = avant;
+    const resultats = [];
+    const ctx = { compteId, now: st.maintenant() };
+    for (const brut of ops) {
+      const op = nettoyerOp(brut);
+      if (typeof op === "string") {
+        resultats.push(op);
+        continue;
+      }
+      const refus = peutEcrire(compte, op);
+      if (refus) {
+        resultats.push(refus);
+        continue;
+      }
+      if (op.kind === "update" && op.table === "comptes" && !compte.est_admin) delete op.patch.telephone;
+      data = applyOp(data, op, ctx);
+      resultats.push(null);
+    }
+    enregistrer(st, avant, data, compte);
+    for (const c of data.comptes) {
+      const a = avant.comptes.find((x) => x.id === c.id);
+      if (a && a.telephone !== c.telephone && c.telephone) {
+        const code = st.lireCodes().find((x) => x.compte_id === c.id);
+        if (code) st.ecrireCode({ ...code, telephone: normaliserTel(c.telephone) });
+      }
+    }
+    return { ok: true, resultats, version: st.version() };
+  }
+
+  // src/server/appsscript.ts
+  var TABLES = Object.keys(SCHEMA);
+  var DOSSIER_SAUVEGARDES = "Tour de famille - sauvegardes";
+  function props() {
+    return PropertiesService.getScriptProperties();
+  }
+  function classeur() {
+    const id = props().getProperty("SPREADSHEET_ID");
+    return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  }
+  function hex(bytes) {
+    return bytes.map((b) => (b < 0 ? b + 256 : b).toString(16).padStart(2, "0")).join("");
+  }
+  function feuille(nom, entetes) {
+    const ss = classeur();
+    let f = ss.getSheetByName(nom);
+    if (!f) {
+      f = ss.insertSheet(nom);
+      f.getRange(1, 1, 1, entetes.length).setValues([entetes]).setFontWeight("bold");
+      f.setFrozenRows(1);
+    }
+    return f;
+  }
+  function lignes(f, n) {
+    const der = f.getLastRow();
+    if (der < 2) return [];
+    return f.getRange(2, 1, der - 1, n).getValues();
+  }
+  var positions = /* @__PURE__ */ new Map();
+  function stockageSheets() {
+    const cache = CacheService.getScriptCache();
+    return {
+      lire() {
+        const data = { ...EMPTY_DATA };
+        for (const t of TABLES) {
+          const cols = SCHEMA[t].map((c) => c[0]);
+          const f = feuille(t, cols);
+          const rows = lignes(f, cols.length);
+          const pos = /* @__PURE__ */ new Map();
+          const objs = rows.map((cells, i) => {
+            const o = ligneDepuisCellules(t, cells);
+            pos.set(t === "reglages" ? "1" : cleDe(t, o), i + 2);
+            return o;
+          });
+          positions.set(t, pos);
+          if (t === "reglages") data.reglages = reglagesDepuis(objs[0]);
+          else data[t] = objs.filter((o) => cleDe(t, o).replace(/\//g, "") !== "");
+        }
+        return data;
+      },
+      ecrire(t, rows) {
+        const cols = SCHEMA[t];
+        const f = feuille(t, cols.map((c) => c[0]));
+        if (!positions.has(t)) {
+          const pos0 = /* @__PURE__ */ new Map();
+          lignes(f, cols.length).forEach((cells, i) => pos0.set(t === "reglages" ? "1" : cleDe(t, ligneDepuisCellules(t, cells)), i + 2));
+          positions.set(t, pos0);
+        }
+        const pos = positions.get(t);
+        const nouvelles = [];
+        for (const r of rows) {
+          const k = t === "reglages" ? "1" : cleDe(t, r);
+          const vals = cellulesDepuisLigne(t, t === "reglages" ? { ...r, id: 1 } : r);
+          const ligne = pos.get(k);
+          if (ligne) f.getRange(ligne, 1, 1, cols.length).setValues([vals]);
+          else {
+            nouvelles.push(vals);
+            pos.set(k, f.getLastRow() + nouvelles.length);
+          }
+        }
+        if (nouvelles.length) f.getRange(f.getLastRow() + 1, 1, nouvelles.length, cols.length).setValues(nouvelles);
+        positions.set(t, pos);
+      },
+      lireCodes() {
+        const f = feuille("codes", CODES_COLS);
+        return lignes(f, CODES_COLS.length).map((c) => ({
+          compte_id: String(c[0]),
+          telephone: String(c[1]),
+          sel: String(c[2]),
+          hash: String(c[3]),
+          created_at: String(c[4])
+        }));
+      },
+      ecrireCode(c) {
+        const f = feuille("codes", CODES_COLS);
+        const rows = lignes(f, CODES_COLS.length);
+        const i = rows.findIndex((r) => String(r[0]) === c.compte_id);
+        const vals = [c.compte_id, c.telephone, c.sel, c.hash, c.created_at].map((v) => "'" + v);
+        if (i >= 0) f.getRange(i + 2, 1, 1, CODES_COLS.length).setValues([vals]);
+        else f.appendRow(vals);
+      },
+      journaliser(entrees) {
+        if (!entrees.length) return;
+        const f = feuille("journal", JOURNAL_COLS);
+        const debut = Math.max(1, f.getLastRow());
+        const vals = entrees.map((e, i) => [
+          debut + i,
+          "'" + e.created_at,
+          versCellule(e.auteur_id, "s"),
+          versCellule(e.auteur_nom, "s"),
+          versCellule(e.action, "s"),
+          versCellule(e.table_nom, "s"),
+          versCellule(e.ligne_id, "s"),
+          e.ancienne ? "'" + JSON.stringify(e.ancienne) : "",
+          e.nouvelle ? "'" + JSON.stringify(e.nouvelle) : ""
+        ]);
+        f.getRange(f.getLastRow() + 1, 1, vals.length, JOURNAL_COLS.length).setValues(vals);
+      },
+      lireJournal(tout) {
+        const f = feuille("journal", JOURNAL_COLS);
+        const der = f.getLastRow();
+        if (der < 2) return [];
+        const n = tout ? der - 1 : Math.min(500, der - 1);
+        const rows = f.getRange(der - n + 1, 1, n, JOURNAL_COLS.length).getValues();
+        const json2 = (v) => {
+          try {
+            return v ? JSON.parse(String(v)) : null;
+          } catch {
+            return null;
+          }
+        };
+        return rows.reverse().map((r) => ({
+          id: Number(r[0]),
+          created_at: r[1] instanceof Date ? r[1].toISOString() : String(r[1]),
+          auteur_id: r[2] ? String(r[2]) : null,
+          auteur_nom: r[3] ? String(r[3]) : null,
+          action: String(r[4]),
+          table_nom: String(r[5]),
+          ligne_id: r[6] ? String(r[6]) : null,
+          ancienne: json2(r[7]),
+          nouvelle: json2(r[8])
+        }));
+      },
+      version: () => props().getProperty("VERSION") || "1",
+      nouvelleVersion() {
+        const v = String(Number(props().getProperty("VERSION") || "1") + 1);
+        props().setProperty("VERSION", v);
+        return v;
+      },
+      propriete: (n) => props().getProperty(n) || "",
+      sha256: (s) => hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)),
+      hmac: (s, k) => hex(Utilities.computeHmacSha256Signature(s, k, Utilities.Charset.UTF_8)),
+      echecs: (k) => Number(cache.get("echecs:" + k) || 0),
+      noterEchec: (k) => cache.put("echecs:" + k, String(Number(cache.get("echecs:" + k) || 0) + 1), 900),
+      effacerEchecs: (k) => cache.remove("echecs:" + k),
+      verrou(fn) {
+        const lock = LockService.getScriptLock();
+        lock.waitLock(3e4);
+        try {
+          return fn();
+        } finally {
+          lock.releaseLock();
+        }
+      },
+      maintenant: () => (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  function json(o) {
+    return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+  }
+  function doPost(e) {
+    var _a;
+    let req = null;
+    try {
+      req = JSON.parse(((_a = e == null ? void 0 : e.postData) == null ? void 0 : _a.contents) || "null");
+    } catch {
+      return json({ ok: false, erreur: "requete", message: "Demande illisible." });
+    }
+    return json(traiter(req, stockageSheets()));
+  }
+  function doGet() {
+    return json({ ok: true, app: "tour-de-famille", message: "Le gardien du Tour de famille fonctionne 🌺" });
+  }
+  function genererCode() {
+    const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    let s = "";
+    for (let i = 0; i < 8; i++) s += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return s.slice(0, 4) + "-" + s.slice(4);
+  }
+  function installer() {
+    const p = props();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    p.setProperty("SPREADSHEET_ID", ss.getId());
+    if (!p.getProperty("SECRET")) p.setProperty("SECRET", Utilities.getUuid() + Utilities.getUuid());
+    if (!p.getProperty("CODE_FAMILLE")) p.setProperty("CODE_FAMILLE", genererCode());
+    if (!p.getProperty("VERSION")) p.setProperty("VERSION", "1");
+    for (const t of TABLES) feuille(t, SCHEMA[t].map((c) => c[0]));
+    const reg = feuille("reglages", SCHEMA.reglages.map((c) => c[0]));
+    if (reg.getLastRow() < 2) reg.appendRow(cellulesDepuisLigne("reglages", DEFAULT_REGLAGES));
+    feuille("codes", CODES_COLS).hideSheet();
+    feuille("journal", JOURNAL_COLS);
+    if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === "sauvegarde")) {
+      ScriptApp.newTrigger("sauvegarde").timeBased().everyDays(1).atHour(2).create();
+    }
+    ecrireLisezMoi();
+    const feuille1 = ss.getSheetByName("Feuille 1") || ss.getSheetByName("Sheet1");
+    if (feuille1 && feuille1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(feuille1);
+    const msg = `Installation terminée ✅
+
+Code de la famille : ${p.getProperty("CODE_FAMILLE")}
+
+Étape suivante : Déployer > Nouveau déploiement > Application Web (voir la feuille « Lisez-moi »).`;
+    Logger.log(msg);
+    alerte(msg);
+  }
+  function ecrireLisezMoi() {
+    const ss = classeur();
+    const f = ss.getSheetByName("Lisez-moi") || ss.insertSheet("Lisez-moi", 0);
+    f.clear();
+    const code = props().getProperty("CODE_FAMILLE");
+    const lignesTxt = [
+      ["🌺 Tour de famille"],
+      [""],
+      ["Code de la famille", code],
+      [""],
+      ["Ce classeur est la base de données de l’application. Ne le partagez avec personne."],
+      ["Ne modifiez pas les feuilles à la main : passez par l’application (tout est noté dans la feuille « journal »)."],
+      ["Une copie complète est faite chaque nuit dans le dossier Drive « " + DOSSIER_SAUVEGARDES + " »."],
+      ["Pour télécharger : Fichier > Télécharger > Microsoft Excel."]
+    ];
+    lignesTxt.forEach((l, i) => f.getRange(i + 1, 1, 1, l.length).setValues([l]));
+    f.getRange(1, 1).setFontSize(18).setFontWeight("bold");
+    f.getRange(3, 1, 1, 2).setFontWeight("bold").setFontSize(14);
+    f.setColumnWidth(1, 220);
+  }
+  function sauvegarde() {
+    const ss = classeur();
+    const it = DriveApp.getFoldersByName(DOSSIER_SAUVEGARDES);
+    const dossier = it.hasNext() ? it.next() : DriveApp.createFolder(DOSSIER_SAUVEGARDES);
+    const jour = Utilities.formatDate(/* @__PURE__ */ new Date(), "Africa/Dakar", "yyyy-MM-dd");
+    DriveApp.getFileById(ss.getId()).makeCopy("Sauvegarde tour de famille " + jour, dossier);
+    const limite = Date.now() - 60 * 24 * 3600 * 1e3;
+    const fichiers = dossier.getFiles();
+    while (fichiers.hasNext()) {
+      const fi = fichiers.next();
+      const d = fi.getDateCreated();
+      if (d.getTime() < limite && d.getDate() !== 1) fi.setTrashed(true);
+    }
+  }
+  function afficherCode() {
+    alerte("Code de la famille : " + (props().getProperty("CODE_FAMILLE") || "(lancez d’abord « Installer »)"));
+  }
+  function nouveauCode() {
+    props().setProperty("CODE_FAMILLE", genererCode());
+    ecrireLisezMoi();
+    afficherCode();
+  }
+  function onOpen() {
+    try {
+      SpreadsheetApp.getUi().createMenu("🌺 Tour de famille").addItem("1. Installer", "installer").addItem("Afficher le code de la famille", "afficherCode").addItem("Sauvegarder maintenant", "sauvegarde").addSeparator().addItem("Changer le code de la famille", "nouveauCode").addToUi();
+    } catch {
+    }
+  }
+  function alerte(msg) {
+    try {
+      SpreadsheetApp.getUi().alert(msg);
+    } catch {
+    }
+  }
+  return __toCommonJS(appsscript_exports);
+})();
+
+// Fonctions appelées par Google (application Web, menu, sauvegarde quotidienne)
+function doGet(e) { return TDF.doGet(e); }
+function doPost(e) { return TDF.doPost(e); }
+function onOpen() { return TDF.onOpen(); }
+function installer() { return TDF.installer(); }
+function sauvegarde() { return TDF.sauvegarde(); }
+function afficherCode() { return TDF.afficherCode(); }
+function nouveauCode() { return TDF.nouveauCode(); }

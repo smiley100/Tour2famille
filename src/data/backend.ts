@@ -10,9 +10,11 @@ export class BackendError extends Error {
 }
 
 export interface Backend {
-  mode: 'demo' | 'supabase';
+  mode: 'demo' | 'sheets';
   loadAll(): Promise<Data>;
   run(op: Op): Promise<void>;
+  /** Envoie plusieurs écritures d'un coup ; renvoie pour chacune null (acceptée) ou le motif du refus. */
+  runBatch?(ops: Op[]): Promise<(string | null)[]>;
   subscribe(onChange: (table: TableName | 'journal') => void): () => void;
   /** Les dernières entrées du journal (toutes si `tout`). */
   loadJournal(tout?: boolean): Promise<JournalEntry[]>;

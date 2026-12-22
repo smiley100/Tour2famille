@@ -1,3 +1,4 @@
+export { heure, uuid } from './base';
 const NBSP = ' ';
 
 /** 2500 → « 2 500 FCFA » (espace insécable pour les milliers). */
@@ -55,13 +56,6 @@ export function dateHeure(ts: string | null | undefined): string {
   const date = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Dakar' }).format(d);
   const h = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Dakar' }).format(d);
   return `${date} à ${h.replace(':', 'h')}`;
-}
-
-/** « 13:05 » → « 13h05 » */
-export function heure(hhmm: string | null | undefined): string {
-  if (!hhmm) return '';
-  const [h, m] = hhmm.split(':');
-  return `${Number(h)}h${m}`;
 }
 
 /** Date du jour à Dakar, AAAA-MM-JJ. */
@@ -131,12 +125,4 @@ export function couleurAleatoire(seed?: string): string {
     return COULEURS_AVATAR[h % COULEURS_AVATAR.length];
   }
   return COULEURS_AVATAR[Math.floor(Math.random() * COULEURS_AVATAR.length)];
-}
-
-export function uuid(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
-  });
 }

@@ -3,6 +3,7 @@ import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
 import { TirageSheet } from './Tirage';
+import { QuiEsTuSheet } from './Bienvenue';
 import { binome, useApp } from '../data/hooks';
 import { mutate } from '../data/store';
 import { aller } from '../lib/nav';
@@ -203,18 +204,19 @@ export function Accueil() {
 }
 
 function MaSituation() {
-  const { data, moi, me } = useApp();
+  const { data, moi } = useApp();
+  const [qui, setQui] = useState(false);
   if (!moi) {
-    if (!me) return null;
     return (
       <div className="banniere doit">
         <span className="gros">👋</span>
         <div>
-          Ton compte n'est pas encore relié à ton nom dans la liste de la famille.{' '}
-          <button className="lien" onClick={() => aller('famille')}>
-            Me relier à mon nom
+          Touche ton nom pour voir ta situation personnelle.{' '}
+          <button className="lien" onClick={() => setQui(true)}>
+            Qui es-tu ?
           </button>
         </div>
+        <QuiEsTuSheet ouvert={qui} onFermer={() => setQui(false)} />
       </div>
     );
   }

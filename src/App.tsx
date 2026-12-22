@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
 import { Panneau, Toasts } from './components/ui';
 import { Accueil } from './screens/Accueil';
 import { Tours, FicheTour } from './screens/Tours';
 import { Seance } from './screens/Seance';
 import { Caisse } from './screens/Caisse';
 import { Famille } from './screens/Famille';
-import { Connexion, Inscription } from './screens/Connexion';
+import { EcranCode, EcranQuiEsTu } from './screens/Bienvenue';
 import { aller, useRoute, type Onglet } from './lib/nav';
 import { refresh, setCompteId, startStore, useStore } from './data/store';
-import { createSupabaseBackend, supabase, supabaseConfigured } from './data/supabase';
+import { createSheetsBackend, lireCodeDuLien, session, sheetsConfigured } from './data/sheets';
 import { createDemoBackend, currentPersona, PERSONAS, PERSONA_KEY, resetDemo } from './data/demo';
 
 const ONGLETS: { id: Onglet; ico: string; label: string }[] = [
@@ -19,7 +18,7 @@ const ONGLETS: { id: Onglet; ico: string; label: string }[] = [
   { id: 'famille', ico: '👭', label: 'Famille' },
 ];
 
-function Coquille({ onDeconnexion, bandeau }: { onDeconnexion?: () => void; bandeau?: React.ReactNode }) {
+function Coquille({ bandeau }: { bandeau?: React.ReactNode }) {
   const route = useRoute();
   return (
     <div className="app">
@@ -28,7 +27,7 @@ function Coquille({ onDeconnexion, bandeau }: { onDeconnexion?: () => void; band
         {route.onglet === 'accueil' && <Accueil />}
         {route.onglet === 'tours' && <Tours />}
         {route.onglet === 'caisse' && <Caisse vue={route.vue} />}
-        {route.onglet === 'famille' && <Famille onDeconnexion={onDeconnexion} />}
+        {route.onglet === 'famille' && <Famille />}
       </main>
       {route.tour && <FicheTour id={route.tour} />}
       {route.seance && <Seance id={route.seance} />}
@@ -94,7 +93,7 @@ function AppDemo() {
       </button>
       <Panneau ouvert={choix} onFermer={() => setChoix(false)} titre="Voir l'application comme…">
         <p className="texte-doux petit">
-          En mode démonstration, les données sont fictives et restent sur cet appareil. Branchez Supabase pour la vraie application (voir le README).
+          En mode démonstration, les données sont fictives et restent sur cet appareil. Branchez le classeur Google pour la vraie application (voir le README).
         </p>
         <div className="liste">
           {PERSONAS.map((p) => (
@@ -127,39 +126,37 @@ function AppDemo() {
   return <Coquille bandeau={bandeau} />;
 }
 
-function AppSupabase() {
-  const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const { ready, me, loadError } = useStore();
+function AppGoogle() {
+  const [code, setCode] = useState<string | null>(() => {
+    lireCodeDuLien();
+    return session.code();
+  });
+  const { ready, loadError, loadRaison, moiId, me } = useStore();
 
   useEffect(() => {
-    void supabase()
-      .auth.getSession()
-      .then(({ data }) => setSession(data.session));
-    const { data } = supabase().auth.onAuthStateChange((_e, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
-  }, []);
+    if (code) void startStore(createSheetsBackend(), session.compteId());
+  }, [code]);
 
-  const userId = session?.user.id ?? null;
-  useEffect(() => {
-    if (userId) void startStore(createSupabaseBackend(), userId);
-  }, [userId]);
-
-  const deconnexion = async () => {
-    await supabase().auth.signOut();
-    location.hash = '';
-  };
-
-  if (session === undefined) return <Chargement />;
-  if (!session) return <Connexion />;
+  if (!code || loadRaison === 'code') {
+    return (
+      <EcranCode
+        refuse={loadRaison === 'code'}
+        onOk={() => {
+          setCode(session.code());
+          if (loadRaison === 'code') void refresh();
+        }}
+      />
+    );
+  }
   if (!ready) return <Chargement erreur={loadError} />;
-  if (!me) return <Inscription phone={session.user.phone ?? null} onDeconnexion={deconnexion} />;
-  return <Coquille onDeconnexion={deconnexion} />;
+  if (!moiId && !me) return <EcranQuiEsTu />;
+  return <Coquille />;
 }
 
 export function App() {
   return (
     <>
-      {supabaseConfigured ? <AppSupabase /> : <AppDemo />}
+      {sheetsConfigured ? <AppGoogle /> : <AppDemo />}
       <Toasts />
     </>
   );

@@ -1,108 +1,79 @@
 # 🌺 Tour de famille
 
-Application pour tenir les comptes de notre tour de famille (tontine entre cousines) : tours, présences,
-cotisations, amendes, demandes de permission et annonces. Monnaie : FCFA. Pensée d'abord pour le téléphone.
+Application de la tontine familiale : tours, binômes d'hôtes tirés au sort, présences, cotisations, amendes, permissions.
+Elle s'installe sur le téléphone comme une application (PWA), fonctionne même sans réseau pendant la séance, et ne perd jamais rien.
 
-- **4 onglets** : Accueil (le tableau d'affichage de la famille), Tours, Caisse, Famille.
-- **Le bureau écrit, les membres lisent.** Chaque poste ne modifie que sa partie, et c'est vérifié **par le serveur**.
-- **Rien ne disparaît** : aucune suppression (on archive), journal de toutes les modifications, export Excel, sauvegarde quotidienne.
-- **Séance du jour** : on coche « Là ✓ » / « Absente » / « A cotisé 💰 ». L'heure et l'amende de retard sont enregistrées toutes seules. Les coches marchent hors connexion et partent dès que le réseau revient.
-- **Application installable (PWA)** : on l'ouvre avec un lien puis « Ajouter à l'écran d'accueil ».
+## Comment ça marche (sans SMS, sans e-mail, sans base de données payante)
 
-## Essayer tout de suite (mode démonstration)
+| | |
+|---|---|
+| **Les données** | Un classeur **Google Sheets** sur le Drive de l'administratrice (une feuille par sujet : membres, tours, présences…). Gratuit. |
+| **Le gardien** | Un petit **script Google** (Apps Script) attaché au classeur. C'est lui qui écrit dans le classeur et qui vérifie les droits de chacune. Personne n'écrit directement dans le classeur depuis l'application. |
+| **Les membres** | Reçoivent **le lien sur le groupe WhatsApp**, l'ouvrent, touchent leur nom. C'est tout : rien à taper, pas de compte. Elles voient tout, ne modifient rien. |
+| **Le bureau** | Chaque responsable crée une fois un **code secret à 4 chiffres** (comme Wave / Orange Money) avec son numéro. L'administratrice valide son poste. Code oublié → l'administratrice en donne un nouveau. |
+| **Sécurité** | Sans le code de la famille (contenu dans le lien WhatsApp), on ne voit rien. Les droits (qui peut modifier quoi) sont vérifiés par le gardien, pas par le téléphone. Les codes secrets ne sont jamais enregistrés en clair. |
+| **Jamais de perte** | Rien ne se supprime (on archive, on annule). Chaque modification est notée au **journal** (qui, quand, avant/après). Une **copie complète** du classeur est faite chaque nuit dans le Drive (dossier « Tour de famille - sauvegardes », 60 jours + une copie par mois gardée pour toujours). Export Excel à tout moment depuis l'onglet Famille. |
+
+## Mise en place (une seule fois, environ 15 minutes, sur un ordinateur)
+
+### 1. Le classeur et son gardien
+
+1. Sur [sheets.google.com](https://sheets.google.com), crée un classeur vide nommé **Tour de famille**.
+2. Menu **Extensions > Apps Script**. Une page de code s'ouvre.
+3. Efface le contenu de `Code.gs`, puis colle **tout** le contenu du fichier [`apps-script/Code.gs`](apps-script/Code.gs) de ce dépôt (bouton « Copy raw file »). Clique sur 💾 Enregistrer.
+4. Dans la liste des fonctions en haut, choisis **installer** puis clique sur **▶ Exécuter**. Google demande l'autorisation : choisis ton compte, *Paramètres avancés*, *Accéder au projet (non sécurisé)*, *Autoriser*. (C'est ton propre script, il n'agit que sur ton classeur et ton Drive.)
+5. Reviens sur le classeur : les feuilles sont créées, et la feuille **Lisez-moi** affiche le **code de la famille** (ex. `KM7P-R2XA`).
+
+### 2. Ouvrir le gardien à l'application
+
+1. Dans Apps Script : **Déployer > Nouveau déploiement**, type **Application Web**.
+2. *Exécuter en tant que* : **Moi**. *Qui a accès* : **Tout le monde**. (Rassure-toi : sans le code de la famille, le gardien ne répond rien.)
+3. **Déployer**, puis copie l'**URL de l'application Web** (elle finit par `/exec`).
+
+> Après une mise à jour de `Code.gs` : **Déployer > Gérer les déploiements > ✏️ > Version : Nouvelle version > Déployer**. L'URL ne change pas.
+
+### 3. Mettre l'application en ligne
+
+**Option A — GitHub Pages** (gratuit si le dépôt est public ; le code ne contient aucune donnée ni aucun secret) :
+1. Dépôt GitHub > **Settings > Secrets and variables > Actions > Variables** > *New repository variable* : nom `VITE_API_URL`, valeur = l'URL copiée à l'étape 2.
+2. **Settings > Pages** > *Source* : **GitHub Actions**.
+3. Onglet **Actions** > « Publier le site » > *Run workflow*. L'adresse du site s'affiche à la fin (ex. `https://smiley100.github.io/Tour2famille/`).
+
+**Option B — Netlify** (gratuit, fonctionne avec un dépôt privé) : [app.netlify.com](https://app.netlify.com) > *Add new site > Import from GitHub* > ce dépôt. Commande `npm run build`, dossier `dist`, et dans *Environment variables* : `VITE_API_URL` = l'URL de l'étape 2.
+
+### 4. Partager
+
+Envoie sur le groupe WhatsApp le lien suivi du code de la famille :
+
+```
+https://smiley100.github.io/Tour2famille/?famille=KM7P-R2XA
+```
+
+- La **première personne** qui touche « 👑 Je fais partie du bureau » (onglet Famille) devient **administratrice** : fais-le toi-même en premier.
+- Les autres responsables font pareil, choisissent leur poste, puis l'administratrice valide (onglet Famille).
+- Pour l'installer comme une appli : dans Chrome, menu ⋮ > *Ajouter à l'écran d'accueil*.
+
+**Si le lien circule trop** : menu **🌺 Tour de famille > Changer le code de la famille** dans le classeur, puis repartage le nouveau lien. Les anciens liens ne marchent plus.
+
+## Le classeur
+
+- Tu peux le regarder à tout moment : c'est la vérité. **Évite de le modifier à la main** (passe par l'application, qui vérifie les droits et note au journal). En cas de besoin, une correction à la main est possible : l'application la verra au prochain chargement.
+- La feuille `codes` (cachée) contient les codes secrets **chiffrés** : ne la partage pas, ne la modifie pas.
+- Menu **🌺 Tour de famille** : voir le code de la famille, en changer, lancer une sauvegarde maintenant.
+- Limites de Google (compte gratuit) : largement suffisantes pour une famille (des milliers de modifications par jour). Un changement fait par une personne apparaît chez les autres en 20 secondes environ.
+
+## Pour les développeuses
 
 ```bash
 npm install
-npm run dev
+npm run dev            # mode démonstration (données fictives, changement de rôle en haut)
+npm test               # règles (amendes, absences, tirage…), gardien, et Code.gs dans une imitation de Google
+npm run serveur        # gardien local sur http://localhost:8787 (code famille WAXX-2027)
+VITE_API_URL=http://localhost:8787 npm run dev   # l'application branchée sur ce gardien local
+npm run build:script   # régénère apps-script/Code.gs après une modification de src/server
+npm run build          # site prêt dans dist/
 ```
 
-Sans configuration Supabase, l'application démarre en **mode démonstration** avec des données fictives
-(20 cousines, 4 tours passés). Le bandeau orange en haut permet de voir l'application comme une membre,
-la présidence, le secrétariat, la trésorerie, etc. Les données de démo restent sur l'appareil.
-
-## Mettre en service la vraie application
-
-### 1. Créer la base (Supabase, gratuit)
-
-1. Créer un projet sur [supabase.com](https://supabase.com) (région Europe, la plus proche de Dakar).
-2. Dans **SQL Editor**, coller et exécuter le fichier [`supabase/migrations/001_schema.sql`](supabase/migrations/001_schema.sql).
-   Il crée les tables, les droits (Row Level Security), le journal et les calculs automatiques. On peut le relancer sans risque.
-3. **Authentication > Providers > Email** : laisser activé. Dans **Authentication > Email Templates > Magic Link**,
-   ajouter le code dans le message, par exemple : `Ton code : {{ .Token }}` (la personne peut taper le code
-   ou cliquer sur le lien).
-4. **Authentication > URL Configuration** : mettre l'adresse du site (ex. `https://tour-de-famille.netlify.app`) dans *Site URL*.
-5. *(Facultatif)* Connexion par SMS : configurer un fournisseur SMS dans **Providers > Phone** (payant), puis mettre `VITE_AUTH_PHONE=true`.
-
-### 2. Configurer et publier le site
-
-Copier `.env.example` en `.env` et remplir `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY`
-(Supabase > Project Settings > API). La clé « anon » peut être publique : ce sont les règles du serveur qui protègent les données.
-
-```bash
-npm run build   # le site est dans dist/
-```
-
-Publier `dist/` sur Netlify, Vercel ou Cloudflare Pages (glisser-déposer le dossier, ou relier le dépôt GitHub
-avec la commande `npm run build`, le dossier `dist` et les deux variables d'environnement ci-dessus).
-
-### 3. Premiers pas
-
-1. **L'administratrice se connecte en premier** : le tout premier compte créé devient automatiquement administratrice.
-2. Elle (ou le secrétariat) saisit **une seule fois** la liste de la famille dans l'onglet **Famille**.
-3. Chaque cousine se connecte avec son e-mail, choisit son nom dans la liste et, si elle fait partie du bureau, son poste.
-   Le poste reste « en attente » jusqu'à ce que l'administratrice le valide (onglet Famille).
-4. La trésorerie fixe les montants dans **Caisse > Réglages** (cotisation, amende pour 2 absences).
-5. La présidence tire au sort le premier binôme (**Tours > Tirer au sort**) : premier tour en janvier 2027.
-
-### 4. Sauvegardes
-
-- **Export Excel** : onglet Famille > « Exporter tout (Excel) » (administratrice). Toutes les tables, avec les noms en clair, plus le journal.
-- **Sauvegarde automatique quotidienne** : le fichier [`.github/workflows/sauvegarde.yml`](.github/workflows/sauvegarde.yml)
-  fait une copie complète de la base chaque nuit. Il suffit d'ajouter le secret `SUPABASE_DB_URL` dans
-  GitHub > Settings > Secrets and variables > Actions (chaîne de connexion de Supabase > Project Settings > Database).
-  Les copies sont gardées 90 jours dans l'onglet *Actions*.
-- Le plan payant de Supabase ajoute en plus ses propres sauvegardes quotidiennes.
-
-## Règles de gestion appliquées
-
-| Règle | Où c'est calculé |
-|---|---|
-| Retard : 0 jusqu'à 13h00, 250 FCFA jusqu'à 13h30, 500 FCFA après (modifiable dans les réglages) | Déclencheur SQL `calc_amende_retard` à chaque coche ; corriger l'heure met l'amende à jour (une amende déjà payée n'est plus touchée) |
-| 2 absences consécutives sans permission acceptée → amende (montant « à fixer » tant qu'il est vide) | Détectée automatiquement et proposée à la trésorerie, qui confirme en un geste ; le compteur repart ensuite de zéro. Une absence avec permission acceptée ne compte pas et interrompt la série. Les hôtes sont présentes. |
-| Cotisation partagée entre les deux hôtes | Le montant en vigueur est figé sur le tour à sa clôture |
-| Tirage au sort parmi celles qui n'ont pas encore reçu dans le cycle | Nouveau cycle quand toutes les membres actives ont reçu |
-| Clôture de séance | Les personnes non cochées sont notées absentes, les hôtes présentes |
-
-## Droits (vérifiés par le serveur)
-
-| Donnée | Qui peut écrire |
-|---|---|
-| Tours (date, lieu, binôme, statut) | Présidence, administratrice |
-| Présences, compte rendu, membres | Secrétariat, administratrice |
-| Cotisations, amendes, demandes, réglages | Trésorerie, administratrice |
-| Programme d'ambiance | Ambiance, administratrice |
-| Annonces | Communication, administratrice |
-| Postes du bureau | Administratrice seulement |
-
-Commencer / terminer une séance : présidence, secrétariat ou trésorerie. Personne ne peut supprimer quoi que ce soit.
-Les personnes non connectées ne voient rien.
-
-## Développement
-
-```bash
-npm run dev     # serveur de développement
-npm test        # tests des règles de gestion (retards, absences, cotisations, tirage, droits)
-npm run build   # vérification des types + construction de la PWA
-```
-
-Tester la base sur un PostgreSQL local :
-
-```bash
-psql -f supabase/tests/00_simulation_supabase.sql
-psql -d tdf -f supabase/migrations/001_schema.sql
-psql -d tdf -f supabase/tests/01_droits.sql
-```
-
-Structure : `src/lib/rules.ts` (règles de gestion), `src/lib/perms.ts` (droits), `src/data/store.ts`
-(données, file d'attente hors ligne, temps réel), `src/data/supabase.ts` / `src/data/demo.ts` (serveur réel / démo),
-`src/screens/` (les écrans), `supabase/migrations/` (base de données).
+- `src/lib/` : règles du cahier des charges (amendes de retard, 2 absences consécutives, tirage des binômes, caisse) et matrice des droits — partagées entre l'application et le gardien.
+- `src/server/` : le gardien. `core.ts` (vérifications, droits, journal) ne dépend de rien ; `appsscript.ts` le branche sur Google Sheets ; `memoire.ts` / `local.ts` pour les tests et le développement.
+- `src/data/` : la file d'attente hors ligne (les coches de la séance sont gardées sur le téléphone et envoyées dès que le réseau revient), l'accès au gardien, et les données de démonstration.

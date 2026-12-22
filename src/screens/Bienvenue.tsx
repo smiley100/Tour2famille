@@ -1,0 +1,267 @@
+import { useState } from 'react';
+import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
+import { useApp } from '../data/hooks';
+import { refresh, setCompteId, setMoi, useStore } from '../data/store';
+import { toast } from '../data/toast';
+import { connexionBureau, ErreurServeur, inscriptionBureau, session, verifierCode } from '../data/sheets';
+import { prenom } from '../lib/format';
+import { trierMembres } from '../lib/rules';
+import { POSTES, POSTE_LABEL, type Poste } from '../lib/types';
+
+function message(e: unknown): string {
+  return e instanceof ErreurServeur || e instanceof Error ? e.message : 'Une erreur est survenue.';
+}
+
+function Cadre({ logo, titre, sous, children }: { logo: string; titre: string; sous: string; children: React.ReactNode }) {
+  return (
+    <div className="connexion">
+      <header className="entete wax">
+        <div className="logo">{logo}</div>
+        <h1>{titre}</h1>
+        <p className="sous">{sous}</p>
+      </header>
+      <div className="contenu remonte">
+        <section className="carte liste" style={{ gap: 14 }}>
+          {children}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** Sans le lien de la famille : on demande le code (il est dans le lien partagé sur WhatsApp). */
+export function EcranCode({ onOk, refuse }: { onOk: () => void; refuse?: boolean }) {
+  const [code, setCode] = useState('');
+  const [attente, setAttente] = useState(false);
+  const valider = async () => {
+    setAttente(true);
+    try {
+      if (await verifierCode(code)) {
+        session.setCode(code);
+        onOk();
+      } else toast('Ce code ne correspond pas. Vérifie-le avec l’administratrice.', 'error');
+    } catch (e) {
+      toast(message(e), 'error');
+    } finally {
+      setAttente(false);
+    }
+  };
+  return (
+    <Cadre logo="🌺" titre="Tour de famille" sous="Nos tours, nos cotisations, en toute transparence 💛">
+      <h2>Bienvenue !</h2>
+      {refuse && <p className="bloc-vide" style={{ background: 'var(--corail-soft)', color: 'var(--corail-fonce)' }}>Le code de la famille a changé. Demande le nouveau lien.</p>}
+      <p>
+        Le plus simple : ouvre le <b>lien partagé sur le groupe WhatsApp</b> de la famille. Sinon, tape le code de la famille :
+      </p>
+      <input
+        className="input code-input"
+        style={{ letterSpacing: '0.2em' }}
+        autoCapitalize="characters"
+        placeholder="ABCD-EFGH"
+        value={code}
+        onChange={(e) => setCode(e.target.value.toUpperCase())}
+        onKeyDown={(e) => e.key === 'Enter' && code.trim() && void valider()}
+      />
+      <button className="btn btn-primaire btn-large" disabled={code.replace(/\W/g, '').length < 8 || attente} onClick={valider}>
+        {attente ? 'Vérification…' : 'Entrer'}
+      </button>
+    </Cadre>
+  );
+}
+
+/** Liste des noms : « C'est moi ». */
+export function ListeNoms({ onChoisi, exclusif = false, compteId }: { onChoisi: (membreId: string) => void; exclusif?: boolean; compteId?: string | null }) {
+  const { data } = useApp();
+  const [q, setQ] = useState('');
+  const pris = new Set(exclusif ? data.comptes.filter((c) => c.membre_id && c.id !== compteId).map((c) => c.membre_id) : []);
+  const liste = trierMembres(data.membres.filter((m) => m.active && m.nom.toLowerCase().includes(q.trim().toLowerCase())));
+  return (
+    <div className="liste">
+      {data.membres.length > 8 && <input className="input" placeholder="🔍 Chercher mon nom" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {liste.map((m) => (
+        <button key={m.id} className="ligne cliquable" disabled={pris.has(m.id)} style={pris.has(m.id) ? { opacity: 0.5 } : undefined} onClick={() => onChoisi(m.id)}>
+          <Avatar membre={m} taille={42} />
+          <div className="corps nom">{m.nom}</div>
+          {pris.has(m.id) ? <Pastille ton="gris">A déjà un compte</Pastille> : <span className="gras" style={{ color: 'var(--rose-dark)' }}>C'est moi</span>}
+        </button>
+      ))}
+      {liste.length === 0 && <p className="texte-doux">Ton nom n'est pas dans la liste ? Appelle le secrétariat pour qu'il t'ajoute.</p>}
+    </div>
+  );
+}
+
+/** Première ouverture : la personne touche son nom. Rien à taper. */
+export function EcranQuiEsTu() {
+  const { data } = useStore();
+  return (
+    <Cadre logo="🌸" titre="Qui es-tu ?" sous="Touche ton nom : c'est tout !">
+      {data.membres.length === 0 ? (
+        <p>La liste de la famille n'est pas encore remplie. Reviens un peu plus tard 💛</p>
+      ) : (
+        <ListeNoms
+          onChoisi={(id) => {
+            setMoi(id);
+            toast(`Bienvenue ${prenom(data.membres.find((m) => m.id === id)?.nom ?? '')} ! 💛`);
+          }}
+        />
+      )}
+      <button className="btn btn-fantome" onClick={() => setMoi('visiteuse')}>
+        Je regarde seulement
+      </button>
+    </Cadre>
+  );
+}
+
+export function QuiEsTuSheet({ ouvert, onFermer, onChoisi }: { ouvert: boolean; onFermer: () => void; onChoisi?: (id: string) => void }) {
+  return (
+    <Panneau ouvert={ouvert} onFermer={onFermer} titre="Qui es-tu ?">
+      <p className="texte-doux petit">Retenu sur ce téléphone seulement.</p>
+      <ListeNoms
+        onChoisi={(id) => {
+          if (onChoisi) onChoisi(id);
+          else setMoi(id);
+          onFermer();
+        }}
+      />
+    </Panneau>
+  );
+}
+
+/** Le bureau se connecte avec son numéro et un code secret à 4 chiffres (comme Wave ou Orange Money). */
+export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void }) {
+  const { moi, data } = useApp();
+  const [onglet, setOnglet] = useState<'connexion' | 'inscription'>(data.comptes.length === 0 ? 'inscription' : 'connexion');
+  const [tel, setTel] = useState(moi?.telephone ?? '');
+  const [pin, setPin] = useState('');
+  const [pin2, setPin2] = useState('');
+  const [poste, setPoste] = useState<Poste | null>(null);
+  const [membreId, setMembreId] = useState<string | null>(null);
+  const [nom, setNom] = useState('');
+  const [attente, setAttente] = useState(false);
+  const membre = data.membres.find((m) => m.id === (membreId ?? moi?.id));
+  const premier = data.comptes.length === 0;
+
+  const fin = async (compteId: string, texte: string) => {
+    setCompteId(compteId);
+    await refresh();
+    toast(texte);
+    setPin('');
+    setPin2('');
+    onFermer();
+  };
+
+  const connecter = async () => {
+    setAttente(true);
+    try {
+      const id = await connexionBureau(tel, pin);
+      await fin(id, 'Te voilà connectée au bureau 💛');
+    } catch (e) {
+      toast(message(e), 'error');
+    } finally {
+      setAttente(false);
+    }
+  };
+
+  const inscrire = async () => {
+    setAttente(true);
+    try {
+      const r = await inscriptionBureau({ nom: membre?.nom ?? nom, membre_id: membre?.id ?? null, telephone: tel, pin, poste_demande: premier ? null : poste });
+      if (membre) setMoi(membre.id);
+      await fin(r.compteId, r.admin ? 'Tu es l’administratrice de l’application 👑' : 'Demande envoyée : l’administratrice va valider ton poste.');
+    } catch (e) {
+      toast(message(e), 'error');
+    } finally {
+      setAttente(false);
+    }
+  };
+
+  const champTel = (
+    <Champ label="Mon numéro de téléphone">
+      <input className="input" type="tel" inputMode="tel" autoComplete="tel" placeholder="77 123 45 67" value={tel} onChange={(e) => setTel(e.target.value)} />
+    </Champ>
+  );
+  const champPin = (valeur: string, set: (v: string) => void, label: string) => (
+    <Champ label={label}>
+      <input
+        className="input code-input"
+        type="password"
+        inputMode="numeric"
+        autoComplete={onglet === 'connexion' ? 'current-password' : 'new-password'}
+        maxLength={4}
+        placeholder="••••"
+        value={valeur}
+        onChange={(e) => set(e.target.value.replace(/\D/g, '').slice(0, 4))}
+      />
+    </Champ>
+  );
+
+  return (
+    <Panneau ouvert={ouvert} onFermer={onFermer} titre="👑 Espace du bureau">
+      <p className="texte-doux petit">Seules les responsables du bureau ont besoin d'un code. Les membres voient tout sans code.</p>
+      {!premier && (
+        <div className="segments">
+          <button className={onglet === 'connexion' ? 'active' : ''} onClick={() => setOnglet('connexion')}>
+            J'ai déjà mon code
+          </button>
+          <button className={onglet === 'inscription' ? 'active' : ''} onClick={() => setOnglet('inscription')}>
+            Première fois
+          </button>
+        </div>
+      )}
+      {onglet === 'connexion' ? (
+        <>
+          {champTel}
+          {champPin(pin, setPin, 'Mon code secret (4 chiffres)')}
+          <button className="btn btn-primaire btn-large" disabled={attente || pin.length !== 4 || tel.replace(/\D/g, '').length < 7} onClick={connecter}>
+            {attente ? 'Vérification…' : 'Me connecter'}
+          </button>
+          <p className="texte-doux petit centre">Code oublié ? Appelle l'administratrice : elle t'en donne un nouveau.</p>
+        </>
+      ) : (
+        <>
+          {premier && <p className="bloc-vide">Tu es la première : tu deviendras l'administratrice de l'application 👑</p>}
+          <div className="champ">
+            <span className="label">Qui es-tu ?</span>
+            {membre ? (
+              <div className="ligne">
+                <Avatar membre={membre} taille={38} />
+                <div className="corps nom">{membre.nom}</div>
+                <button className="btn btn-fantome btn-petit" onClick={() => setMembreId('')}>
+                  Changer
+                </button>
+              </div>
+            ) : data.membres.length === 0 ? (
+              <input className="input" placeholder="Prénom et nom" value={nom} onChange={(e) => setNom(e.target.value)} />
+            ) : (
+              <ListeNoms exclusif onChoisi={setMembreId} />
+            )}
+          </div>
+          {!premier && (
+            <div className="champ">
+              <span className="label">Mon poste au bureau</span>
+              <div className="choix">
+                {POSTES.map((p) => (
+                  <button key={p} className={`puce ${poste === p ? 'active' : ''}`} onClick={() => setPoste(p)}>
+                    {POSTE_LABEL[p]}
+                  </button>
+                ))}
+              </div>
+              <span className="aide">L'administratrice validera ton poste. En attendant, tu vois tout comme une membre.</span>
+            </div>
+          )}
+          {champTel}
+          {champPin(pin, setPin, 'Choisis un code secret (4 chiffres)')}
+          {champPin(pin2, setPin2, 'Retape ce code')}
+          {pin2.length === 4 && pin !== pin2 && <p className="petit gras montant-rouge">Les deux codes ne sont pas pareils.</p>}
+          <button
+            className="btn btn-primaire btn-large"
+            disabled={attente || pin.length !== 4 || pin !== pin2 || tel.replace(/\D/g, '').length < 7 || (!membre && !nom.trim()) || (!premier && !poste)}
+            onClick={inscrire}
+          >
+            {attente ? 'Envoi…' : premier ? 'Créer mon compte' : 'Envoyer ma demande'}
+          </button>
+        </>
+      )}
+    </Panneau>
+  );
+}
