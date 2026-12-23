@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ouvrirDemo } from '../data/modeDemo';
 import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
 import { useApp } from '../data/hooks';
 import { refresh, setCompteId, setMoi, useStore } from '../data/store';
@@ -64,6 +65,9 @@ export function EcranCode({ onOk, refuse }: { onOk: () => void; refuse?: boolean
       />
       <button className="btn btn-primaire btn-large" disabled={code.replace(/\W/g, '').length < 8 || attente} onClick={valider}>
         {attente ? 'Vérification…' : 'Entrer'}
+      </button>
+      <button className="btn btn-fantome" onClick={ouvrirDemo}>
+        👀 Voir la démo (données fictives)
       </button>
     </Cadre>
   );

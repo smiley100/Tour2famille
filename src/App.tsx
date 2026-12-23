@@ -9,6 +9,7 @@ import { EcranCode, EcranQuiEsTu } from './screens/Bienvenue';
 import { aller, useRoute, type Onglet } from './lib/nav';
 import { refresh, setCompteId, startStore, useStore } from './data/store';
 import { createSheetsBackend, lireCodeDuLien, session, sheetsConfigured } from './data/sheets';
+import { demoDemandee, quitterDemo } from './data/modeDemo';
 import { createDemoBackend, currentPersona, PERSONAS, PERSONA_KEY, resetDemo } from './data/demo';
 
 const ONGLETS: { id: Onglet; ico: string; label: string }[] = [
@@ -120,6 +121,11 @@ function AppDemo() {
         >
           🔄 Remettre la démo à zéro
         </button>
+        {sheetsConfigured && (
+          <button className="btn btn-secondaire" onClick={quitterDemo}>
+            ← Quitter la démo
+          </button>
+        )}
       </Panneau>
     </>
   );
@@ -153,10 +159,13 @@ function AppGoogle() {
   return <Coquille />;
 }
 
+const MODE_DEMO = !sheetsConfigured || demoDemandee();
+
+
 export function App() {
   return (
     <>
-      {sheetsConfigured ? <AppGoogle /> : <AppDemo />}
+      {MODE_DEMO ? <AppDemo /> : <AppGoogle />}
       <Toasts />
     </>
   );

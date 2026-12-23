@@ -1,5 +1,56 @@
 # 🌺 Tour de famille
 
+**A mobile-first PWA that runs a family savings circle (*tontine*) in Senegal.** Each month, two members picked at random host the gathering and receive the pooled contributions.
+
+**▶ [Try the live demo](https://smiley100.github.io/Tour2famille/?demo)**: fictional data, stored only in your browser. Use the orange banner to switch roles (president, secretary, treasurer…).
+
+<p align="center">
+  <img src="docs/accueil.png" width="200" alt="Home screen" />
+  <img src="docs/seance.png" width="200" alt="Attendance during a gathering" />
+  <img src="docs/caisse.png" width="200" alt="Treasury" />
+  <img src="docs/tour.png" width="200" alt="Tour details" />
+</p>
+
+## Why it's interesting
+
+- **Real users, real constraints.** It is built for about 20 relatives, mostly older women on Android phones with patchy mobile data. The budget is zero, and SMS and email logins are impossible. So members open a WhatsApp link and tap their name. Only the committee uses a 4-digit PIN, like the local mobile-money apps.
+- **Zero-cost backend: Google Sheets as the database.** A Google Apps Script web app guards the spreadsheet. It enforces the permission matrix, runs the business rules, writes an audit log and takes a nightly backup to Drive. The family can still open the sheet and read their data.
+- **Offline-first.** Every tap is applied instantly (optimistic UI) and stored in a persistent outbox. The outbox is sent in batches when the network returns. Rejected writes are rolled back with a message.
+- **One rule engine, two runtimes.** The same TypeScript code computes late fines, the "two absences in a row" rule, the random pairing of hosts and the balances. It runs in the browser and inside Apps Script, bundled with esbuild into a single `Code.gs`.
+- **Nothing is ever deleted.** There are no deletes, only archiving or cancelling. Every change is journaled with who, when, and the values before and after. Data can be exported to Excel at any time.
+- **Tested where it matters.** 32 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures, signed sessions, input sanitising. Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  A["📱 PWA (React)<br/>optimistic UI + offline outbox"] -- "POST text/plain<br/>(no CORS preflight)" --> B["🛡️ Apps Script web app<br/>family code · PIN · permissions · rules"]
+  B --> C[("📊 Google Sheets<br/>one sheet per table + journal")]
+  B -. nightly .-> D["🗂️ Drive backups"]
+```
+
+The backend core (`src/server/core.ts`) only depends on a small `Stockage` interface, which has three implementations:
+- Google Sheets, in production;
+- in-memory, for tests;
+- a local Node server, for development.
+
+## Stack
+
+React 19 · TypeScript · Vite · vite-plugin-pwa (Workbox) · Google Apps Script · esbuild · Vitest · Playwright · fflate (xlsx export)
+
+```bash
+npm install
+npm run dev      # demo mode
+npm test         # 32 tests
+npm run serveur  # local backend (family code WAXX-2027); then: VITE_API_URL=http://localhost:8787 npm run dev
+```
+
+---
+
+*La suite est en français : c'est le guide d'installation pour la famille.*
+
+## 🇫🇷 Présentation
+
 Application de la tontine familiale : tours, binômes d'hôtes tirés au sort, présences, cotisations, amendes, permissions.
 Elle s'installe sur le téléphone comme une application (PWA), fonctionne même sans réseau pendant la séance, et ne perd jamais rien.
 
@@ -63,6 +114,9 @@ https://smiley100.github.io/Tour2famille/?famille=KM7P-R2XA
 - Limites de Google (compte gratuit) : largement suffisantes pour une famille (des milliers de modifications par jour). Un changement fait par une personne apparaît chez les autres en 20 secondes environ.
 
 ## Pour les développeuses
+
+La démo reste accessible à tout moment avec `…/?demo` (ou le bouton « Voir la démo » de l'écran d'accueil) ; elle ne touche jamais au vrai classeur.
+
 
 ```bash
 npm install
