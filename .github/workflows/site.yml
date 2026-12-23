@@ -19,7 +19,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deploiement.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      # Le dépôt est au format SHA-256, que actions/checkout ne sait pas encore lire : clone direct avec git.
+      - name: Récupérer le code
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git log -1 --format='%h %s'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
