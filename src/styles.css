@@ -1344,3 +1344,46 @@ textarea.input {
   object-fit: cover;
   flex: none;
 }
+
+.comptage-ligne {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 700;
+}
+.comptage-ligne b {
+  font-size: 1.15rem;
+}
+.input-gros {
+  font-size: 1.4rem;
+  font-weight: 800;
+  text-align: center;
+}
+.comptage-verdict {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  font-weight: 700;
+}
+.comptage-verdict.ok {
+  background: var(--sauge-soft, #e3f1e7);
+  color: var(--sauge-fonce, #2f6b45);
+}
+.comptage-verdict.manque {
+  background: var(--corail-soft);
+  color: var(--corail-fonce);
+}
+.comptage-verdict.surplus {
+  background: #fff1dc;
+  color: #8a5300;
+}
+.comptage-verdict .petit {
+  font-weight: 600;
+  margin-top: 4px;
+}
+.comptage-details summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin: 12px 0 4px;
+}

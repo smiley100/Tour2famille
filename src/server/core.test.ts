@@ -388,3 +388,19 @@ describe("garde-fous sur l'argent", () => {
     expect(r.message).not.toMatch(/codes|42/);
   });
 });
+
+describe('comptages de la caisse', () => {
+  it('la trésorerie enregistre un comptage, qui ne se modifie plus ensuite', () => {
+    const { appel, etat } = serveur();
+    preparer(etat);
+    const admin = inscrire(appel, '771111111', null);
+    const sec = inscrire(appel, '772222222', 'secretariat');
+    const ligne = { id: 'k1', tour_id: 't1', montant_cotisations_attendu: 5000, montant_cotisations_compte: 4000, montant_amendes_attendu: 0, montant_amendes_compte: 0, saisie_par: 'faux' };
+    expect(appel({ action: 'ecrire', jeton: sec.jeton, ops: [{ kind: 'insert', table: 'comptages', row: ligne }] }).resultats[0]).toMatch(/trésorerie/);
+    expect(appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'insert', table: 'comptages', row: ligne }] }).resultats).toEqual([null]);
+    expect(etat.data.comptages[0]).toMatchObject({ montant_cotisations_compte: 4000, saisie_par: admin.compteId });
+    const r = appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptages', key: { id: 'k1' }, patch: { montant_cotisations_compte: 5000 } }] });
+    expect(r.resultats[0]).toMatch(/ne se modifie pas/);
+    expect(etat.journal.some((j) => j.table_nom === 'comptages')).toBe(true);
+  });
+});

@@ -154,8 +154,8 @@ export function FicheTour({ id }: { id: string }) {
             <div className="carte-titre">
               <h2>🏠 Chez {binome(data, t, false)}</h2>
               {droits.presidence && (
-                <button className="btn-crayon" onClick={() => setEdition('infos')} aria-label="Modifier les informations du tour">
-                  ✏️
+                <button className="btn-crayon" onClick={() => setEdition('infos')} aria-label="Modifier la date, l'heure, le lieu ou les hôtes du tour">
+                  ✏️ Modifier
                 </button>
               )}
             </div>
@@ -302,7 +302,9 @@ function EditionInfos({ ouvert, onFermer, tour }: { ouvert: boolean; onFermer: (
   const [init, setInit] = useState(false);
   const [annuler, setAnnuler] = useState(false);
   const [motif, setMotif] = useState('');
+  const [annonce, setAnnonce] = useState<string | null>(null);
   if (ouvert && !init) {
+    setAnnonce(null);
     setF({ date: tour.date, heure_debut: tour.heure_debut, lieu: tour.lieu ?? '', hote_1: tour.hote_1 ?? '', hote_2: tour.hote_2 ?? '' });
     setAnnuler(false);
     setMotif('');
@@ -313,61 +315,87 @@ function EditionInfos({ ouvert, onFermer, tour }: { ouvert: boolean; onFermer: (
   const modifiable = tour.statut !== 'annule';
   return (
     <Panneau ouvert={ouvert} onFermer={onFermer} titre={`Tour n°${tour.numero}`}>
-      <Champ label="Date">
-        <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-      </Champ>
-      <Champ label="Heure d'arrivée">
-        <input className="input" type="time" value={f.heure_debut} onChange={(e) => setF({ ...f, heure_debut: e.target.value })} />
-      </Champ>
-      <Champ label="Lieu">
-        <input className="input" value={f.lieu} onChange={(e) => setF({ ...f, lieu: e.target.value })} />
-      </Champ>
-      {(['hote_1', 'hote_2'] as const).map((k, i) => (
-        <Champ key={k} label={`Hôte ${i + 1}`}>
-          <select className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })}>
-            {actives.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nom}
-              </option>
-            ))}
-          </select>
-        </Champ>
-      ))}
-      <button
-        className="btn btn-primaire btn-large"
-        disabled={!f.date || f.hote_1 === f.hote_2}
-        onClick={() => {
-          const ok = mutate(
-            { kind: 'update', table: 'tours', key: { id: tour.id }, patch: { date: f.date, heure_debut: f.heure_debut, lieu: f.lieu.trim() || null, hote_1: f.hote_1, hote_2: f.hote_2 } },
-            { message: 'Tour mis à jour 💛' },
-          );
-          if (ok) onFermer();
-        }}
-      >
-        Enregistrer
-      </button>
-      {modifiable && tour.statut === 'a_venir' && (
+      {annonce !== null ? (
+        <div className="liste">
+          <p className="gras">C'est enregistré 💛 Préviens la famille :</p>
+          <textarea className="input" rows={5} value={annonce} onChange={(e) => setAnnonce(e.target.value)} />
+          <a className="btn btn-vert btn-large" href={`https://wa.me/?text=${encodeURIComponent(annonce)}`} target="_blank" rel="noopener noreferrer" onClick={() => setTimeout(onFermer, 300)}>
+            📲 Envoyer sur WhatsApp
+          </a>
+          <button className="btn btn-fantome" onClick={onFermer}>
+            Plus tard
+          </button>
+        </div>
+      ) : (
         <>
-          <div className="separateur" />
-          {!annuler ? (
-            <button className="btn btn-fantome" onClick={() => setAnnuler(true)}>
-              Annuler ce tour…
-            </button>
-          ) : (
-            <div className="carte douce liste">
-              <Champ label="Pourquoi le tour est-il annulé ?">
-                <input className="input" value={motif} onChange={(e) => setMotif(e.target.value)} />
-              </Champ>
-              <button
-                className="btn btn-rouge"
-                disabled={!motif.trim()}
-                onClick={() => {
-                  if (mutate({ kind: 'update', table: 'tours', key: { id: tour.id }, patch: { statut: 'annule', motif_annulation: motif.trim() } }, { message: 'Tour annulé (il reste dans l’historique).' })) onFermer();
-                }}
-              >
-                Confirmer l'annulation
-              </button>
-            </div>
+          <Champ label="Date">
+            <input className="input" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          </Champ>
+          <Champ label="Heure d'arrivée">
+            <input className="input" type="time" value={f.heure_debut} onChange={(e) => setF({ ...f, heure_debut: e.target.value })} />
+          </Champ>
+          <Champ label="Lieu">
+            <input className="input" value={f.lieu} onChange={(e) => setF({ ...f, lieu: e.target.value })} />
+          </Champ>
+          {(['hote_1', 'hote_2'] as const).map((k, i) => (
+            <Champ key={k} label={`Hôte ${i + 1}`}>
+              <select className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })}>
+                {actives.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.nom}
+                  </option>
+                ))}
+              </select>
+            </Champ>
+          ))}
+          <button
+            className="btn btn-primaire btn-large"
+            disabled={!f.date || f.hote_1 === f.hote_2}
+            onClick={() => {
+              const change = f.date !== tour.date || f.heure_debut !== tour.heure_debut || (f.lieu.trim() || null) !== (tour.lieu ?? null);
+              const ok = mutate(
+                { kind: 'update', table: 'tours', key: { id: tour.id }, patch: { date: f.date, heure_debut: f.heure_debut, lieu: f.lieu.trim() || null, hote_1: f.hote_1, hote_2: f.hote_2 } },
+                { message: 'Tour mis à jour 💛' },
+              );
+              if (!ok) return;
+              if (!change) return onFermer();
+              // Proposer de prévenir la famille du changement
+              const nouveau = { ...tour, date: f.date, heure_debut: f.heure_debut, lieu: f.lieu.trim() || null, hote_1: f.hote_1, hote_2: f.hote_2 };
+              setAnnonce(
+                `📅 Changement pour le tour n°${tour.numero} de la tontine :\n` +
+                  `${dateTitre(nouveau.date)}${nouveau.heure_debut ? ` à ${heure(nouveau.heure_debut)}` : ''}\n` +
+                  (nouveau.lieu ? `📍 ${nouveau.lieu}\n` : '') +
+                  `🏠 Hôtes : ${binome(data, nouveau, false)}` +
+                  (f.date !== tour.date ? `\n(au lieu du ${dateTitre(tour.date).toLowerCase()})` : ''),
+              );
+            }}
+          >
+            Enregistrer
+          </button>
+          {modifiable && tour.statut === 'a_venir' && (
+            <>
+              <div className="separateur" />
+              {!annuler ? (
+                <button className="btn btn-fantome" onClick={() => setAnnuler(true)}>
+                  Annuler ce tour…
+                </button>
+              ) : (
+                <div className="carte douce liste">
+                  <Champ label="Pourquoi le tour est-il annulé ?">
+                    <input className="input" value={motif} onChange={(e) => setMotif(e.target.value)} />
+                  </Champ>
+                  <button
+                    className="btn btn-rouge"
+                    disabled={!motif.trim()}
+                    onClick={() => {
+                      if (mutate({ kind: 'update', table: 'tours', key: { id: tour.id }, patch: { statut: 'annule', motif_annulation: motif.trim() } }, { message: 'Tour annulé (il reste dans l’historique).' })) onFermer();
+                    }}
+                  >
+                    Confirmer l'annulation
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

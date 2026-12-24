@@ -83,6 +83,8 @@ function defaults(table: TableName, ctx: ApplyCtx): Row {
       return { heure_arrivee: null, updated_at: ctx.now };
     case 'annonces':
       return { archivee: false, created_at: ctx.now };
+    case 'comptages':
+      return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now };
     case 'membres':
       return { active: true, date_sortie: null, created_at: ctx.now };
     case 'tours':

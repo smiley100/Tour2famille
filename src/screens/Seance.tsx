@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ComptageArgent } from './Comptage';
 import { Avatar, Champ, Panneau, confettis, useAppuiLong } from '../components/ui';
 import { StatutReseau } from '../components/EnTete';
 import { binome, useApp } from '../data/hooks';
@@ -17,6 +18,7 @@ export function Seance({ id }: { id: string }) {
   const [filtre, setFiltre] = useState<Filtre>('toutes');
   const [correction, setCorrection] = useState<Membre | null>(null);
   const [fin, setFin] = useState(false);
+  const [compter, setCompter] = useState(false);
   const lance = useRef(false);
   const etaitComplete = useRef<boolean | null>(null);
   const peutLancer = droits.secretariat || droits.tresorerie || droits.presidence;
@@ -119,6 +121,12 @@ export function Seance({ id }: { id: string }) {
           ))}
         </div>
 
+        {droits.tresorerie && t.statut !== 'annule' && (
+          <button className="btn btn-secondaire btn-large" style={{ marginTop: 12 }} onClick={() => setCompter(true)}>
+            💵 Compter l'argent
+          </button>
+        )}
+
         {!lecture && (droits.secretariat || droits.tresorerie || droits.presidence) && (
           <div className="seance-pied">
             <div>
@@ -131,6 +139,7 @@ export function Seance({ id }: { id: string }) {
       </div>
       <Correction t={t} m={correction} onFermer={() => setCorrection(null)} />
       <Recap t={t} ouvert={fin} onFermer={() => setFin(false)} />
+      <ComptageArgent tour={t} ouvert={compter} onFermer={() => setCompter(false)} />
     </div>
   );
 }

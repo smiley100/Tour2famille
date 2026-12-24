@@ -18,8 +18,9 @@
 - **Offline-first.** Every tap is applied instantly (optimistic UI) and stored in a persistent outbox. The outbox is sent in batches when the network returns. Rejected writes are rolled back with a message.
 - **One rule engine, two runtimes.** The same TypeScript code computes late fines, the "two absences in a row" rule, the random pairing of hosts and the balances. It runs in the browser and inside Apps Script, bundled with esbuild into a single `Code.gs`.
 - **Nothing is ever deleted.** There are no deletes, only archiving or cancelling. Every change is journaled with who, when, and the values before and after. Data can be exported to Excel at any time.
+- **Built for the treasurer.** A "count the cash" screen compares the money actually counted with what was ticked as paid, explains a gap ("someone may have been ticked without paying"), and keeps every count in a tamper-proof log.
 - **A little delight.** It opens with an animation: the members gather on a turning circle and an hibiscus blooms. The sound is a djembe "ta-dum" and kora notes, synthesised live with the Web Audio API, with no audio files.
-- **Tested where it matters.** 46 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
+- **Tested where it matters.** 48 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
 
 ## Architecture
 
@@ -42,9 +43,26 @@ React 19 · TypeScript · Vite · vite-plugin-pwa (Workbox) · Google Apps Scrip
 ```bash
 npm install
 npm run dev      # demo mode
-npm test         # 46 tests
+npm test         # 48 tests
 npm run serveur  # local backend (family code WAXX-2027); then: VITE_API_URL=http://localhost:8787 npm run dev
 ```
+
+## How it was built
+
+I designed this app for my own family and built it in pair-programming with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding agent. The commits are authored by the agent; the product is mine.
+
+**My part**
+- Wrote the specification (in French): the tontine rules, the fines, the five committee roles, the four screens, the offline "gathering" mode.
+- Made the product and architecture decisions: members log in with a WhatsApp link and a tap on their name (no SMS, no e-mail); a free stack end to end, with Google Sheets as the database so the family can read their own data; two-factor authentication for the admin at *every* login; member photos visible only after the admin approves them; amounts editable from the app.
+- Deployed the backend (Apps Script) and the site (GitHub Pages), and asked for a security and business-logic audit before real money goes through it.
+
+**The agent's part:** the code and the tests, written to that specification, and the end-to-end checks.
+
+I am open about this so that it is clear what this repository shows: turning a real need into requirements, making the trade-offs, and reviewing the result. I am happy to walk through any part of the code.
+
+## License
+
+[MIT](LICENSE)
 
 ---
 

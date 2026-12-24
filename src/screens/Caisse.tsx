@@ -3,6 +3,7 @@ import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { CotisationsNonVersees, DemandesRecentes, HistoriqueAmendes, LigneAmende, libelleTour } from './Accueil';
 import { useApp } from '../data/hooks';
+import { ComptageArgent } from './Comptage';
 import { mutate } from '../data/store';
 import { aller } from '../lib/nav';
 import { dateCourte, fcfa, uuid } from '../lib/format';
@@ -14,7 +15,9 @@ type Vue = 'membres' | 'amendes' | 'demandes';
 export function Caisse({ vue: vueInitiale }: { vue?: string }) {
   const { data, droits } = useApp();
   const vue: Vue = vueInitiale === 'amendes' || vueInitiale === 'demandes' ? vueInitiale : 'membres';
-  const [sheet, setSheet] = useState<null | 'reglages' | 'demande' | 'amende'>(null);
+  const [sheet, setSheet] = useState<null | 'reglages' | 'demande' | 'amende' | 'comptage'>(null);
+  // le tour en cours, sinon le dernier terminé
+  const tourACompter = trierTours(data.tours.filter((t) => t.statut === 'en_cours'))[0] ?? trierTours(data.tours.filter((t) => t.statut === 'termine')).at(-1) ?? null;
   const [membre, setMembre] = useState<Membre | null>(null);
   const [filtreAmendes, setFiltreAmendes] = useState<'dues' | 'toutes'>('toutes');
   const [annee, setAnnee] = useState<number | null>(null);
@@ -50,6 +53,11 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
           </div>
         </div>
 
+        {droits.tresorerie && tourACompter && (
+          <button className="btn btn-primaire btn-large" onClick={() => setSheet('comptage')}>
+            💵 Compter l'argent · tour n°{tourACompter.numero}
+          </button>
+        )}
         {droits.tresorerie && (
           <div className="rangee">
             <button className="btn btn-secondaire btn-petit" onClick={() => setSheet('demande')}>
@@ -144,6 +152,7 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
 
       <DetailMembre m={membre} onFermer={() => setMembre(null)} />
       <ReglagesSheet ouvert={sheet === 'reglages'} onFermer={() => setSheet(null)} />
+      {tourACompter && <ComptageArgent tour={tourACompter} ouvert={sheet === 'comptage'} onFermer={() => setSheet(null)} />}
       <DemandeSheet ouvert={sheet === 'demande'} onFermer={() => setSheet(null)} />
       <AmendeSheet ouvert={sheet === 'amende'} onFermer={() => setSheet(null)} />
     </>

@@ -25,6 +25,10 @@ export const SCHEMA: Record<TableName, [string, TypeCol][]> = {
     ['commentaire', 's'], ['created_at', 's'],
   ],
   annonces: [['id', 's'], ['texte', 's'], ['auteur', 's'], ['archivee', 'b'], ['created_at', 's']],
+  comptages: [
+    ['id', 's'], ['tour_id', 's'], ['montant_cotisations_attendu', 'n'], ['montant_cotisations_compte', 'n'], ['montant_amendes_attendu', 'n'],
+    ['montant_amendes_compte', 'n'], ['commentaire', 's'], ['saisie_par', 's'], ['created_at', 's'],
+  ],
   reglages: [['id', 'n'], ['heure_debut', 's'], ['heure_limite', 's'], ['amende_retard_1', 'n'], ['amende_retard_2', 'n'], ['montant_cotisation', 'n'], ['amende_absences', 'n']],
 };
 
@@ -55,6 +59,7 @@ const OBLIGATOIRES: Partial<Record<TableName, string[]>> = {
   amendes: ['membre_id', 'type'],
   demandes: ['membre_id'],
   annonces: ['texte'],
+  comptages: ['tour_id', 'montant_cotisations_compte', 'montant_amendes_compte'],
 };
 
 type Row = Record<string, unknown>;

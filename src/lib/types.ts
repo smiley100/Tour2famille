@@ -149,6 +149,19 @@ export interface JournalEntry {
   created_at: string;
 }
 
+/** Le comptage de l'argent à la fin d'une séance : ce que l'appli attend, ce que la trésorerie a compté. */
+export interface Comptage {
+  id: string;
+  tour_id: string;
+  montant_cotisations_attendu: number;
+  montant_cotisations_compte: number;
+  montant_amendes_attendu: number;
+  montant_amendes_compte: number;
+  commentaire: string | null;
+  saisie_par: string | null;
+  created_at: string;
+}
+
 export interface Data {
   membres: Membre[];
   comptes: Compte[];
@@ -158,6 +171,7 @@ export interface Data {
   amendes: Amende[];
   demandes: Demande[];
   annonces: Annonce[];
+  comptages: Comptage[];
   reglages: Reglages;
 }
 
@@ -182,6 +196,7 @@ export const EMPTY_DATA: Data = {
   amendes: [],
   demandes: [],
   annonces: [],
+  comptages: [],
   reglages: DEFAULT_REGLAGES,
 };
 
@@ -195,6 +210,7 @@ export const TABLE_KEYS: Record<TableName, string[]> = {
   amendes: ['id'],
   demandes: ['id'],
   annonces: ['id'],
+  comptages: ['id'],
   reglages: ['id'],
 };
 

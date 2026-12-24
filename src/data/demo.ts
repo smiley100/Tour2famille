@@ -2,6 +2,7 @@ import { applyOp, commencerSeance, terminerTour } from './apply';
 import { BackendError, type Backend } from './backend';
 import { ajouterJours, aujourdhui, COULEURS_AVATAR } from '../lib/format';
 import { conflitInteret, peutChangerPhoto, peutEcrire } from '../lib/perms';
+import { EMPTY_DATA } from '../lib/types';
 import type { Annonce, Compte, Data, Demande, JournalEntry, Membre, Op, Poste, TableName, Tour } from '../lib/types';
 
 const DB_KEY = 'tdf-demo-db-v1';
@@ -130,6 +131,7 @@ function seed(): Data {
     amendes: [],
     demandes,
     annonces,
+    comptages: [],
     reglages: { id: 1, heure_debut: '13:00', heure_limite: '13:30', amende_retard_1: 250, amende_retard_2: 500, montant_cotisation: 2500, amende_absences: null },
   };
   const ctx = { compteId: 'c-secretariat', now };
@@ -173,7 +175,7 @@ function seed(): Data {
 function load(): Data {
   try {
     const raw = localStorage.getItem(DB_KEY);
-    if (raw) return JSON.parse(raw) as Data;
+    if (raw) return { ...EMPTY_DATA, ...JSON.parse(raw) } as Data;
   } catch {
     /* données démo illisibles : on repart de zéro */
   }

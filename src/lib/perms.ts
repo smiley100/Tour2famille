@@ -34,6 +34,8 @@ const CHAMPS_PRESIDENCE = ['numero', 'date', 'heure_debut', 'lieu', 'hote_1', 'h
 export function peutEcrire(c: Compte | null, op: Op): string | null {
   const d = droits(c);
   if (!c) return 'Connectez-vous pour modifier.';
+  // un comptage de la caisse ne se corrige pas, même par l'administratrice : on en refait un nouveau
+  if (op.kind !== 'rpc' && op.table === 'comptages' && op.kind !== 'insert') return 'Un comptage ne se modifie pas : refais un nouveau comptage.';
   if (d.admin) return null;
   const refus = (poste: string) => `Seule la ${poste} peut faire cette modification.`;
   if (op.kind === 'rpc') return d.presidence || d.secretariat || d.tresorerie ? null : refus('présidence, le secrétariat ou la trésorerie');
@@ -46,6 +48,8 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
     case 'amendes':
     case 'demandes':
     case 'reglages':
+      return d.tresorerie ? null : refus('trésorerie');
+    case 'comptages':
       return d.tresorerie ? null : refus('trésorerie');
     case 'annonces':
       return d.communication ? null : refus('communication');

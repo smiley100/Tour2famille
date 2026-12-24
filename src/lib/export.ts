@@ -110,6 +110,16 @@ export function classeur(data: Data, journal: JournalEntry[]): Sheet[] {
         ...data.demandes.map((d) => [d.created_at, nm(d.membre_id), d.type, d.tours.map(nt).join(', '), d.motif, d.statut, d.date_decision, d.commentaire]),
       ],
     },
+    {
+      name: 'Comptages caisse',
+      rows: [
+        ['Date', 'Tour', 'Cotisations attendues', 'Cotisations comptées', 'Amendes attendues', 'Amendes comptées', 'Écart', 'Commentaire'],
+        ...(data.comptages ?? []).map((c) => {
+          const ecart = c.montant_cotisations_compte + c.montant_amendes_compte - c.montant_cotisations_attendu - c.montant_amendes_attendu;
+          return [c.created_at, nt(c.tour_id), c.montant_cotisations_attendu, c.montant_cotisations_compte, c.montant_amendes_attendu, c.montant_amendes_compte, ecart, c.commentaire];
+        }),
+      ],
+    },
     { name: 'Annonces', rows: [['Date', 'Auteur', 'Texte', 'Retirée'], ...data.annonces.map((a) => [a.created_at, a.auteur, a.texte, a.archivee])] },
     {
       name: 'Comptes',

@@ -108,6 +108,7 @@ var TDF = (() => {
     amendes: [],
     demandes: [],
     annonces: [],
+    comptages: [],
     reglages: DEFAULT_REGLAGES
   };
   var TABLE_KEYS = {
@@ -119,6 +120,7 @@ var TDF = (() => {
     amendes: ["id"],
     demandes: ["id"],
     annonces: ["id"],
+    comptages: ["id"],
     reglages: ["id"]
   };
 
@@ -187,6 +189,8 @@ var TDF = (() => {
         return { heure_arrivee: null, updated_at: ctx.now };
       case "annonces":
         return { archivee: false, created_at: ctx.now };
+      case "comptages":
+        return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now };
       case "membres":
         return { active: true, date_sortie: null, created_at: ctx.now };
       case "tours":
@@ -296,6 +300,7 @@ var TDF = (() => {
   function peutEcrire(c, op) {
     const d = droits(c);
     if (!c) return "Connectez-vous pour modifier.";
+    if (op.kind !== "rpc" && op.table === "comptages" && op.kind !== "insert") return "Un comptage ne se modifie pas : refais un nouveau comptage.";
     if (d.admin) return null;
     const refus = (poste) => `Seule la ${poste} peut faire cette modification.`;
     if (op.kind === "rpc") return d.presidence || d.secretariat || d.tresorerie ? null : refus("présidence, le secrétariat ou la trésorerie");
@@ -308,6 +313,8 @@ var TDF = (() => {
       case "amendes":
       case "demandes":
       case "reglages":
+        return d.tresorerie ? null : refus("trésorerie");
+      case "comptages":
         return d.tresorerie ? null : refus("trésorerie");
       case "annonces":
         return d.communication ? null : refus("communication");
@@ -418,6 +425,17 @@ var TDF = (() => {
       ["created_at", "s"]
     ],
     annonces: [["id", "s"], ["texte", "s"], ["auteur", "s"], ["archivee", "b"], ["created_at", "s"]],
+    comptages: [
+      ["id", "s"],
+      ["tour_id", "s"],
+      ["montant_cotisations_attendu", "n"],
+      ["montant_cotisations_compte", "n"],
+      ["montant_amendes_attendu", "n"],
+      ["montant_amendes_compte", "n"],
+      ["commentaire", "s"],
+      ["saisie_par", "s"],
+      ["created_at", "s"]
+    ],
     reglages: [["id", "n"], ["heure_debut", "s"], ["heure_limite", "s"], ["amende_retard_1", "n"], ["amende_retard_2", "n"], ["montant_cotisation", "n"], ["amende_absences", "n"]]
   };
   var JOURNAL_COLS = ["id", "created_at", "auteur_id", "auteur_nom", "action", "table_nom", "ligne_id", "ancienne", "nouvelle"];
@@ -439,7 +457,8 @@ var TDF = (() => {
     tours: ["numero", "date"],
     amendes: ["membre_id", "type"],
     demandes: ["membre_id"],
-    annonces: ["texte"]
+    annonces: ["texte"],
+    comptages: ["tour_id", "montant_cotisations_compte", "montant_amendes_compte"]
   };
   function convertir(v, t) {
     if (t === "b") return v === true || v === "oui" || v === "TRUE" || v === "true" || v === 1;

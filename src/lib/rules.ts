@@ -298,3 +298,26 @@ export function anneesDisponibles(data: Data): number[] {
   const s = new Set(data.tours.map((t) => Number(t.date.slice(0, 4))));
   return [...s].sort((a, b) => b - a);
 }
+
+export interface AttenduSeance {
+  /** Cotisations cochées « payé » pour ce tour (l'argent remis aux hôtes). */
+  cotisations: number | null;
+  /** Amendes marquées réglées le jour du tour (l'argent gardé par la trésorerie). */
+  amendes: number;
+  amendesPayees: Amende[];
+  /** Ce qu'on aurait si tout le monde avait cotisé. */
+  prevu: number | null;
+}
+
+/** Ce que l'appli attend dans la caisse pour une séance : à comparer avec l'argent réellement compté. */
+export function attenduSeance(data: Data, tour: Tour): AttenduSeance {
+  const c = cagnotte(data, tour);
+  const amendesPayees = data.amendes.filter((a) => a.payee && !a.annulee && (a.date_paiement ?? '').startsWith(tour.date));
+  return { cotisations: c.encaisse, amendes: amendesPayees.reduce((s, a) => s + (a.montant ?? 0), 0), amendesPayees, prevu: c.prevu };
+}
+
+/** Écart entre l'argent compté et l'argent attendu : négatif = il manque de l'argent, positif = il y en a trop. */
+export function ecartComptage(attendu: number, compte: number): { ecart: number; verdict: 'ok' | 'manque' | 'surplus' } {
+  const ecart = Math.round(compte - attendu);
+  return { ecart, verdict: ecart === 0 ? 'ok' : ecart < 0 ? 'manque' : 'surplus' };
+}

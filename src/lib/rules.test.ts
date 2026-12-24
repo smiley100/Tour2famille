@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amendeRetard, analyseAbsences, cagnotte, cotisationsDues, infoCycle, tirerBinome } from './rules';
+import { amendeRetard, analyseAbsences, attenduSeance, cagnotte, cotisationsDues, ecartComptage, infoCycle, tirerBinome } from './rules';
 import { applyOp, terminerTour } from '../data/apply';
 import { fcfa, dateLongue } from './format';
 import { peutEcrire } from './perms';
@@ -172,5 +172,26 @@ describe('format', () => {
     expect(fcfa(2500)).toBe('2 500 FCFA');
     expect(fcfa(250)).toBe('250 FCFA');
     expect(dateLongue('2027-01-10')).toBe('dimanche 10 janvier 2027');
+  });
+});
+
+describe('comptage de la caisse', () => {
+  it("compare l'argent compté avec les cotisations cochées et les amendes réglées le jour du tour", () => {
+    const d = scenario([[]]);
+    const t = d.tours[0];
+    const membres = cagnotte(d, t).cotisantes;
+    d.cotisations.push(
+      { tour_id: t.id, membre_id: membres[0].id, montant: 2500, payee: true, date_paiement: t.date + 'T14:00:00.000Z', saisie_par: null },
+      { tour_id: t.id, membre_id: membres[1].id, montant: 2500, payee: true, date_paiement: t.date + 'T14:05:00.000Z', saisie_par: null },
+    );
+    d.amendes.push(
+      { id: 'a1', membre_id: membres[0].id, tour_id: t.id, type: 'retard', montant: 250, motif: '', payee: true, date_paiement: t.date + 'T15:00:00.000Z', annulee: false, motif_annulation: null, saisie_par: null, created_at: '' },
+      { id: 'a2', membre_id: membres[1].id, tour_id: null, type: 'autre', montant: 500, motif: '', payee: true, date_paiement: '2020-01-01T10:00:00.000Z', annulee: false, motif_annulation: null, saisie_par: null, created_at: '' },
+    );
+    const att = attenduSeance(d, t);
+    expect(att).toMatchObject({ cotisations: 5000, amendes: 250, prevu: 7500 });
+    expect(ecartComptage(5000, 5000).verdict).toBe('ok');
+    expect(ecartComptage(5000, 4000)).toEqual({ ecart: -1000, verdict: 'manque' });
+    expect(ecartComptage(250, 750)).toEqual({ ecart: 500, verdict: 'surplus' });
   });
 });
