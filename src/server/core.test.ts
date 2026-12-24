@@ -404,3 +404,21 @@ describe('comptages de la caisse', () => {
     expect(etat.journal.some((j) => j.table_nom === 'comptages')).toBe(true);
   });
 });
+
+describe('dépannage depuis le classeur', () => {
+  it('débloque les connexions et donne un nouveau code à 4 chiffres', async () => {
+    const { debloquerConnexions, nouveauCodeSecretDepuisClasseur } = await import('./core');
+    const { appel, st, etat } = serveur();
+    inscrire(appel, '771111111', null);
+    for (let i = 0; i < 5; i++) appel({ action: 'connexion', telephone: '771111111', pin: '0000' });
+    expect(appel({ action: 'connexion', telephone: '771111111', pin: '1234' })).toMatchObject({ erreur: 'bloque' });
+    debloquerConnexions(st);
+    expect(appel({ action: 'connexion', telephone: '771111111', pin: '1234' }).ok).toBe(true);
+    expect(nouveauCodeSecretDepuisClasseur(st, '+221 77 111 11 11', '12')).toMatchObject({ ok: false });
+    expect(nouveauCodeSecretDepuisClasseur(st, '770000000', '5678')).toMatchObject({ ok: false });
+    expect(nouveauCodeSecretDepuisClasseur(st, '+221 77 111 11 11', '5678').ok).toBe(true);
+    expect(appel({ action: 'connexion', telephone: '771111111', pin: '1234' }).ok).toBe(false);
+    expect(appel({ action: 'connexion', telephone: '771111111', pin: '5678' }).ok).toBe(true);
+    expect(etat.journal.at(-1)?.action).toBe('code secret changé');
+  });
+});

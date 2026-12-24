@@ -30,11 +30,13 @@ var TDF = (() => {
   var appsscript_exports = {};
   __export(appsscript_exports, {
     afficherCode: () => afficherCode,
+    debloquer: () => debloquer,
     desactiverDoubleVerification: () => desactiverDoubleVerification,
     doGet: () => doGet,
     doPost: () => doPost,
     installer: () => installer,
     nouveauCode: () => nouveauCode,
+    nouveauCodeSecret: () => nouveauCodeSecret,
     onOpen: () => onOpen,
     sauvegarde: () => sauvegarde
   });
@@ -739,6 +741,28 @@ var TDF = (() => {
     }
     return { ok: true, compteId: code.compte_id, jeton: creerJeton(st, code.compte_id) };
   }
+  function debloquerConnexions(st) {
+    const codes = st.lireCodes();
+    for (const c of codes) {
+      for (const k of ["tel:" + c.telephone, "jour:tel:" + c.telephone, "verif:" + c.compte_id, "mail:" + c.compte_id]) st.effacerEchecs(k);
+    }
+    return codes.length;
+  }
+  function nouveauCodeSecretDepuisClasseur(st, telephone, pin) {
+    var _a;
+    const tel = normaliserTel(telephone);
+    const code = st.lireCodes().find((c) => c.telephone === tel);
+    if (!code) return err("donnees", "Aucun compte du bureau avec ce numéro.");
+    if (!pinValide(pin)) return err("donnees", "Le code secret doit avoir 4 chiffres.");
+    st.ecrireCode({ ...code, hash: hashPin(st, code.sel, pin), created_at: st.maintenant() });
+    debloquerConnexions(st);
+    const data = st.lire();
+    const compte = (_a = data.comptes.find((c) => c.id === code.compte_id)) != null ? _a : null;
+    st.journaliser([
+      { created_at: st.maintenant(), auteur_id: null, auteur_nom: "Classeur (propriétaire)", action: "code secret changé", table_nom: "comptes", ligne_id: code.compte_id, ancienne: null, nouvelle: null }
+    ]);
+    return { ok: true, nom: compte ? nomAuteur(data, compte) : "" };
+  }
   function masquer(email) {
     var _a;
     const [u, d] = email.split("@");
@@ -1314,9 +1338,22 @@ Code de la famille : ${p.getProperty("CODE_FAMILLE")}
       actifs ? `Double vérification désactivée (${actifs} compte${actifs > 1 ? "s" : ""}). La connexion se fait de nouveau avec le numéro et le code à 4 chiffres ; tu peux la réactiver dans l’application (onglet Famille).` : "Aucun compte n’avait la double vérification."
     );
   }
+  function debloquer() {
+    const n = debloquerConnexions(stockageSheets());
+    alerte(`C'est débloqué ✅ (${n} compte${n > 1 ? "s" : ""} du bureau). Tu peux te reconnecter tout de suite.`);
+  }
+  function nouveauCodeSecret() {
+    const ui = SpreadsheetApp.getUi();
+    const t = ui.prompt("Nouveau code secret", "Numéro de téléphone du compte (ex. 77 123 45 67) :", ui.ButtonSet.OK_CANCEL);
+    if (t.getSelectedButton() !== ui.Button.OK) return;
+    const p = ui.prompt("Nouveau code secret", "Nouveau code à 4 chiffres :", ui.ButtonSet.OK_CANCEL);
+    if (p.getSelectedButton() !== ui.Button.OK) return;
+    const r = nouveauCodeSecretDepuisClasseur(stockageSheets(), t.getResponseText(), p.getResponseText().trim());
+    alerte(r.ok ? `Nouveau code enregistré ✅${r.nom ? " pour " + r.nom : ""}. La connexion est débloquée.` : r.message);
+  }
   function onOpen() {
     try {
-      SpreadsheetApp.getUi().createMenu("🌺 Tour de famille").addItem("1. Installer", "installer").addItem("Afficher le code de la famille", "afficherCode").addItem("Sauvegarder maintenant", "sauvegarde").addSeparator().addItem("Changer le code de la famille", "nouveauCode").addItem("Désactiver la double vérification", "desactiverDoubleVerification").addToUi();
+      SpreadsheetApp.getUi().createMenu("🌺 Tour de famille").addItem("1. Installer", "installer").addItem("Afficher le code de la famille", "afficherCode").addItem("Sauvegarder maintenant", "sauvegarde").addSeparator().addItem("Changer le code de la famille", "nouveauCode").addItem("Débloquer les connexions (trop d’essais)", "debloquer").addItem("Nouveau code secret (code oublié)", "nouveauCodeSecret").addItem("Désactiver la double vérification", "desactiverDoubleVerification").addToUi();
     } catch {
     }
   }
@@ -1338,3 +1375,5 @@ function sauvegarde() { return TDF.sauvegarde(); }
 function afficherCode() { return TDF.afficherCode(); }
 function nouveauCode() { return TDF.nouveauCode(); }
 function desactiverDoubleVerification() { return TDF.desactiverDoubleVerification(); }
+function debloquer() { return TDF.debloquer(); }
+function nouveauCodeSecret() { return TDF.nouveauCodeSecret(); }

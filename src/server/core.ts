@@ -240,6 +240,33 @@ function connexion(st: Stockage, r: Row): Reponse {
   return { ok: true, compteId: code.compte_id, jeton: creerJeton(st, code.compte_id) };
 }
 
+/**
+ * Depuis le classeur seulement (sa propriétaire) : effacer les blocages « trop d'essais » de tous les comptes.
+ */
+export function debloquerConnexions(st: Stockage): number {
+  const codes = st.lireCodes();
+  for (const c of codes) {
+    for (const k of ['tel:' + c.telephone, 'jour:tel:' + c.telephone, 'verif:' + c.compte_id, 'mail:' + c.compte_id]) st.effacerEchecs(k);
+  }
+  return codes.length;
+}
+
+/** Depuis le classeur seulement : donner un nouveau code à 4 chiffres à un compte (code oublié). */
+export function nouveauCodeSecretDepuisClasseur(st: Stockage, telephone: unknown, pin: unknown): Reponse {
+  const tel = normaliserTel(telephone);
+  const code = st.lireCodes().find((c) => c.telephone === tel);
+  if (!code) return err('donnees', 'Aucun compte du bureau avec ce numéro.');
+  if (!pinValide(pin)) return err('donnees', 'Le code secret doit avoir 4 chiffres.');
+  st.ecrireCode({ ...code, hash: hashPin(st, code.sel, pin as string), created_at: st.maintenant() });
+  debloquerConnexions(st);
+  const data = st.lire();
+  const compte = data.comptes.find((c) => c.id === code.compte_id) ?? null;
+  st.journaliser([
+    { created_at: st.maintenant(), auteur_id: null, auteur_nom: 'Classeur (propriétaire)', action: 'code secret changé', table_nom: 'comptes', ligne_id: code.compte_id, ancienne: null, nouvelle: null },
+  ]);
+  return { ok: true, nom: compte ? nomAuteur(data, compte) : '' };
+}
+
 /** « aicha@gmail.com » → « ai•••@gmail.com » */
 export function masquer(email: string): string {
   const [u, d] = email.split('@');

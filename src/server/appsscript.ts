@@ -3,7 +3,7 @@
  * Ce fichier est assemblé avec core.ts dans apps-script/Code.gs (npm run build:script).
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { traiter, type CodeSecret, type Stockage } from './core';
+import { debloquerConnexions, nouveauCodeSecretDepuisClasseur, traiter, type CodeSecret, type Stockage } from './core';
 import { CODES_COLS, JOURNAL_COLS, PHOTOS_COLS, SCHEMA, cellulesDepuisLigne, cleDe, ligneDepuisCellules, reglagesDepuis, versCellule } from './schema';
 import { DEFAULT_REGLAGES, EMPTY_DATA, type Data, type JournalEntry, type TableName } from '../lib/types';
 
@@ -345,6 +345,23 @@ export function desactiverDoubleVerification() {
   );
 }
 
+/** Menu : effacer les blocages « Trop d'essais ». */
+export function debloquer() {
+  const n = debloquerConnexions(stockageSheets());
+  alerte(`C'est débloqué ✅ (${n} compte${n > 1 ? 's' : ''} du bureau). Tu peux te reconnecter tout de suite.`);
+}
+
+/** Menu : code à 4 chiffres oublié. */
+export function nouveauCodeSecret() {
+  const ui = SpreadsheetApp.getUi();
+  const t = ui.prompt('Nouveau code secret', 'Numéro de téléphone du compte (ex. 77 123 45 67) :', ui.ButtonSet.OK_CANCEL);
+  if (t.getSelectedButton() !== ui.Button.OK) return;
+  const p = ui.prompt('Nouveau code secret', 'Nouveau code à 4 chiffres :', ui.ButtonSet.OK_CANCEL);
+  if (p.getSelectedButton() !== ui.Button.OK) return;
+  const r = nouveauCodeSecretDepuisClasseur(stockageSheets(), t.getResponseText(), p.getResponseText().trim());
+  alerte(r.ok ? `Nouveau code enregistré ✅${r.nom ? ' pour ' + r.nom : ''}. La connexion est débloquée.` : r.message);
+}
+
 export function onOpen() {
   try {
     SpreadsheetApp.getUi()
@@ -354,6 +371,8 @@ export function onOpen() {
       .addItem('Sauvegarder maintenant', 'sauvegarde')
       .addSeparator()
       .addItem('Changer le code de la famille', 'nouveauCode')
+      .addItem('Débloquer les connexions (trop d’essais)', 'debloquer')
+      .addItem('Nouveau code secret (code oublié)', 'nouveauCodeSecret')
       .addItem('Désactiver la double vérification', 'desactiverDoubleVerification')
       .addToUi();
   } catch {
