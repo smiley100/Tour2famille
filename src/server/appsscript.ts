@@ -174,7 +174,7 @@ function stockageSheets(): Stockage {
     sha256: (s) => hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)),
     hmac: (s, k) => hex(Utilities.computeHmacSha256Signature(s, k, Utilities.Charset.UTF_8)),
     echecs: (k) => Number(cache.get('echecs:' + k) || 0),
-    noterEchec: (k) => cache.put('echecs:' + k, String(Number(cache.get('echecs:' + k) || 0) + 1), 900),
+    noterEchec: (k, duree = 900) => cache.put('echecs:' + k, String(Number(cache.get('echecs:' + k) || 0) + 1), Math.min(duree, 21600)),
     effacerEchecs: (k) => cache.remove('echecs:' + k),
     verrou(fn) {
       const lock = LockService.getScriptLock();
@@ -248,8 +248,10 @@ export function doGet() {
 
 function genererCode(): string {
   const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sans 0/O ni 1/I/L
+  // hasard cryptographique (Utilities.getUuid) plutôt que Math.random
+  const octets = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
   let s = '';
-  for (let i = 0; i < 8; i++) s += alphabet[Math.floor(Math.random() * alphabet.length)];
+  for (let i = 0; i < 8; i++) s += alphabet[(octets[i] + 256) % alphabet.length];
   return s.slice(0, 4) + '-' + s.slice(4);
 }
 

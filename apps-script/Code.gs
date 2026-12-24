@@ -331,6 +331,26 @@ var TDF = (() => {
     }
     return null;
   }
+  function conflitInteret(data, c, op) {
+    var _a, _b;
+    if (!c || c.est_admin || op.kind === "rpc") return null;
+    const moi = c.membre_id;
+    const ligne = (table, id) => data[table].find((x) => x.id === id);
+    if (op.table === "amendes") {
+      const cible = op.kind === "update" ? (_a = ligne("amendes", op.key.id)) == null ? void 0 : _a.membre_id : op.row.membre_id;
+      const touche = op.kind === "update" ? "annulee" in op.patch || "montant" in op.patch : op.row.annulee === true;
+      if (moi && cible === moi && touche) return "Tu ne peux pas annuler ou changer ta propre amende : demande à l’administratrice.";
+    }
+    if (op.table === "demandes") {
+      const cible = op.kind === "update" ? (_b = ligne("demandes", op.key.id)) == null ? void 0 : _b.membre_id : op.row.membre_id;
+      const decide = op.kind === "update" ? "statut" in op.patch : !!op.row.statut && op.row.statut !== "en_attente";
+      if (moi && cible === moi && decide) return "Tu ne peux pas décider de ta propre demande : l’administratrice s’en charge.";
+    }
+    if (op.table === "comptes" && op.kind === "update" && op.patch.membre_id) {
+      if (data.comptes.some((x) => x.id !== c.id && x.membre_id === op.patch.membre_id)) return "Ce nom est déjà rattaché à un autre compte du bureau.";
+    }
+    return null;
+  }
   function peutChangerPhoto(c, cle) {
     if (!c) return "Connecte-toi au bureau pour changer la photo.";
     if (cle.startsWith("membre:")) {
@@ -413,6 +433,7 @@ var TDF = (() => {
     "comptes.poste_demande": ["presidence", "secretariat", "tresorerie", "ambiance", "communication", null]
   };
   var SERVEUR_SEUL = ["saisie_par", "decidee_par", "date_decision"];
+  var HEURES = ["heure_debut", "heure_limite", "heure_arrivee"];
   var OBLIGATOIRES = {
     membres: ["nom"],
     tours: ["numero", "date"],
@@ -471,8 +492,13 @@ var TDF = (() => {
       const t = cols.get(k);
       if (!t || SERVEUR_SEUL.includes(k)) continue;
       const val = convertir(v, t);
+      if (t === "n" && val !== null && (k.startsWith("montant") || k.startsWith("amende_"))) {
+        const n = val;
+        if (n < 0 || n > 1e7 || !Number.isInteger(n)) return `Montant invalide pour ${k} : un nombre entier de FCFA, positif.`;
+      }
       const e = ENUMS[`${table}.${k}`];
       if (e && !e.includes(val)) return `Valeur non autorisée pour ${k}.`;
+      if (HEURES.includes(k) && val !== null && !/^([01]\d|2[0-3]):[0-5]\d/.test(String(val))) return `Heure invalide pour ${k}.`;
       out[k] = val;
     }
     if (!partiel) {
@@ -532,6 +558,8 @@ var TDF = (() => {
   var DUREE_SESSION_PROTEGEE = 8 * 3600 * 1e3;
   var DUREE_CODE_MAIL = 600;
   var MAX_ECHECS = 5;
+  var MAX_ECHECS_JOUR = 15;
+  var DUREE_BLOCAGE = 6 * 3600;
   var MAX_OPS = 50;
   var err = (erreur, message) => ({ ok: false, erreur, message });
   function normaliserTel(t) {
@@ -622,7 +650,6 @@ var TDF = (() => {
     return diff.length;
   }
   function traiter(req, st) {
-    var _a;
     try {
       if (!req || typeof req !== "object") return err("requete", "Demande invalide.");
       const r = req;
@@ -664,20 +691,27 @@ var TDF = (() => {
           return err("requete", "Action inconnue.");
       }
     } catch (e) {
-      return err("serveur", "Erreur du serveur : " + ((_a = e == null ? void 0 : e.message) != null ? _a : String(e)));
+      console.error(e);
+      return err("serveur", "Le serveur a eu un problème. Réessaie dans un instant.");
     }
   }
   function connexion(st, r) {
     var _a;
     const tel = normaliserTel(r.telephone);
     const cle = "tel:" + tel;
+    if (st.echecs("jour:" + cle) >= MAX_ECHECS_JOUR) return err("bloque", "Trop d’essais : ce numéro est bloqué pour 6 heures. Appelle l’administratrice.");
     if (st.echecs(cle) >= MAX_ECHECS) return err("bloque", "Trop d’essais. Attends 15 minutes ou appelle l’administratrice.");
     const code = st.lireCodes().find((c) => c.telephone === tel);
     if (!code || !pinValide(r.pin) || !egal(code.hash, hashPin(st, code.sel, r.pin))) {
       st.noterEchec(cle);
+      st.noterEchec("jour:" + cle, DUREE_BLOCAGE);
+      if (code && st.echecs("jour:" + cle) === MAX_ECHECS_JOUR) {
+        st.journaliser([{ created_at: st.maintenant(), auteur_id: null, auteur_nom: "Système", action: "numéro bloqué 6 h (code secret)", table_nom: "comptes", ligne_id: code.compte_id, ancienne: null, nouvelle: null }]);
+      }
       return err("identifiants", "Numéro ou code secret incorrect.");
     }
     st.effacerEchecs(cle);
+    st.effacerEchecs("jour:" + cle);
     if (code.email) {
       envoyerCode(st, "connexion:" + code.compte_id, code.email, code.sel, "Ton code de connexion");
       const exp = String(Date.now() + DUREE_CODE_MAIL * 1e3);
@@ -822,7 +856,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     return { ok: true, compteId: id, jeton: creerJeton(st, id), admin: compte.est_admin };
   }
   function changerPin(st, r) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f;
     const auteurId = lireJeton(st, r.jeton);
     if (!auteurId) return err("session", "Reconnecte-toi au bureau.");
     const data = st.lire();
@@ -843,6 +877,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
       created_at: st.maintenant()
     });
     st.effacerEchecs("tel:" + ((_e = code == null ? void 0 : code.telephone) != null ? _e : ""));
+    st.effacerEchecs("jour:tel:" + ((_f = code == null ? void 0 : code.telephone) != null ? _f : ""));
     st.journaliser([
       { created_at: st.maintenant(), auteur_id: auteurId, auteur_nom: nomAuteur(data, auteur), action: "code secret changé", table_nom: "comptes", ligne_id: cible, ancienne: null, nouvelle: null }
     ]);
@@ -919,7 +954,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     return { ok: true, maj };
   }
   function ecrire(st, r) {
-    var _a;
+    var _a, _b;
     const compteId = lireJeton(st, r.jeton);
     if (!compteId) return err("session", "Reconnecte-toi au bureau (onglet Famille).");
     const avant = st.lire();
@@ -935,7 +970,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
         resultats.push(op);
         continue;
       }
-      const refus = peutEcrire(compte, op);
+      const refus = (_b = peutEcrire(compte, op)) != null ? _b : conflitInteret(data, compte, op);
       if (refus) {
         resultats.push(refus);
         continue;
@@ -1104,7 +1139,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
       sha256: (s) => hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)),
       hmac: (s, k) => hex(Utilities.computeHmacSha256Signature(s, k, Utilities.Charset.UTF_8)),
       echecs: (k) => Number(cache.get("echecs:" + k) || 0),
-      noterEchec: (k) => cache.put("echecs:" + k, String(Number(cache.get("echecs:" + k) || 0) + 1), 900),
+      noterEchec: (k, duree = 900) => cache.put("echecs:" + k, String(Number(cache.get("echecs:" + k) || 0) + 1), Math.min(duree, 21600)),
       effacerEchecs: (k) => cache.remove("echecs:" + k),
       verrou(fn) {
         const lock = LockService.getScriptLock();
@@ -1173,8 +1208,9 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
   }
   function genererCode() {
     const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    const octets = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
     let s = "";
-    for (let i = 0; i < 8; i++) s += alphabet[Math.floor(Math.random() * alphabet.length)];
+    for (let i = 0; i < 8; i++) s += alphabet[(octets[i] + 256) % alphabet.length];
     return s.slice(0, 4) + "-" + s.slice(4);
   }
   function installer() {

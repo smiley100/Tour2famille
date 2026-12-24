@@ -5,7 +5,7 @@
  */
 import { applyOp } from '../data/apply';
 import { uuid } from '../lib/base';
-import { peutChangerPhoto, peutEcrire, photoEnAttente } from '../lib/perms';
+import { conflitInteret, peutChangerPhoto, peutEcrire, photoEnAttente } from '../lib/perms';
 import { POSTES, TABLE_KEYS, type Compte, type Data, type JournalEntry, type Poste, type TableName } from '../lib/types';
 import { cleDe, nettoyerOp } from './schema';
 
@@ -37,7 +37,8 @@ export interface Stockage {
   sha256(s: string): string;
   hmac(s: string, cle: string): string;
   echecs(cle: string): number;
-  noterEchec(cle: string): void;
+  /** duree en secondes (15 min par défaut, 6 h au plus avec Google). */
+  noterEchec(cle: string, duree?: number): void;
   effacerEchecs(cle: string): void;
   verrou<T>(fn: () => T): T;
   maintenant(): string;
@@ -61,6 +62,9 @@ const DUREE_SESSION = 2 * 365 * 24 * 3600 * 1000; // 2 ans : on ne redemande pas
 export const DUREE_SESSION_PROTEGEE = 8 * 3600 * 1000;
 const DUREE_CODE_MAIL = 600; // secondes
 const MAX_ECHECS = 5;
+/** Au-delà, le numéro est bloqué 6 h : avec 4 chiffres, il faudrait des mois pour deviner un code. */
+const MAX_ECHECS_JOUR = 15;
+const DUREE_BLOCAGE = 6 * 3600;
 const MAX_OPS = 50;
 
 const err = (erreur: string, message: string): Reponse => ({ ok: false, erreur, message });
@@ -204,20 +208,28 @@ export function traiter(req: unknown, st: Stockage): Reponse {
         return err('requete', 'Action inconnue.');
     }
   } catch (e) {
-    return err('serveur', 'Erreur du serveur : ' + ((e as Error)?.message ?? String(e)));
+    // le détail reste côté Google (journal d'exécution) : on ne le montre pas au public
+    console.error(e);
+    return err('serveur', 'Le serveur a eu un problème. Réessaie dans un instant.');
   }
 }
 
 function connexion(st: Stockage, r: Row): Reponse {
   const tel = normaliserTel(r.telephone);
   const cle = 'tel:' + tel;
+  if (st.echecs('jour:' + cle) >= MAX_ECHECS_JOUR) return err('bloque', 'Trop d’essais : ce numéro est bloqué pour 6 heures. Appelle l’administratrice.');
   if (st.echecs(cle) >= MAX_ECHECS) return err('bloque', 'Trop d’essais. Attends 15 minutes ou appelle l’administratrice.');
   const code = st.lireCodes().find((c) => c.telephone === tel);
   if (!code || !pinValide(r.pin) || !egal(code.hash, hashPin(st, code.sel, r.pin as string))) {
     st.noterEchec(cle);
+    st.noterEchec('jour:' + cle, DUREE_BLOCAGE);
+    if (code && st.echecs('jour:' + cle) === MAX_ECHECS_JOUR) {
+      st.journaliser([{ created_at: st.maintenant(), auteur_id: null, auteur_nom: 'Système', action: 'numéro bloqué 6 h (code secret)', table_nom: 'comptes', ligne_id: code.compte_id, ancienne: null, nouvelle: null }]);
+    }
     return err('identifiants', 'Numéro ou code secret incorrect.');
   }
   st.effacerEchecs(cle);
+  st.effacerEchecs('jour:' + cle);
   if (code.email) {
     // Double vérification : on envoie un code par e-mail et on demande la réponse à la question secrète.
     envoyerCode(st, 'connexion:' + code.compte_id, code.email, code.sel, 'Ton code de connexion');
@@ -391,6 +403,7 @@ function changerPin(st: Stockage, r: Row): Reponse {
     created_at: st.maintenant(),
   });
   st.effacerEchecs('tel:' + (code?.telephone ?? ''));
+  st.effacerEchecs('jour:tel:' + (code?.telephone ?? ''));
   st.journaliser([
     { created_at: st.maintenant(), auteur_id: auteurId, auteur_nom: nomAuteur(data, auteur), action: 'code secret changé', table_nom: 'comptes', ligne_id: cible, ancienne: null, nouvelle: null },
   ]);
@@ -488,7 +501,7 @@ function ecrire(st: Stockage, r: Row): Reponse {
       resultats.push(op);
       continue;
     }
-    const refus = peutEcrire(compte, op);
+    const refus = peutEcrire(compte, op) ?? conflitInteret(data, compte, op);
     if (refus) {
       resultats.push(refus);
       continue;

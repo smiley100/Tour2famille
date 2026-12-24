@@ -19,7 +19,7 @@
 - **One rule engine, two runtimes.** The same TypeScript code computes late fines, the "two absences in a row" rule, the random pairing of hosts and the balances. It runs in the browser and inside Apps Script, bundled with esbuild into a single `Code.gs`.
 - **Nothing is ever deleted.** There are no deletes, only archiving or cancelling. Every change is journaled with who, when, and the values before and after. Data can be exported to Excel at any time.
 - **A little delight.** It opens with an animation: the members gather on a turning circle and an hibiscus blooms. The sound is a djembe "ta-dum" and kora notes, synthesised live with the Web Audio API, with no audio files.
-- **Tested where it matters.** 42 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures, signed sessions, input sanitising. Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
+- **Tested where it matters.** 46 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
 
 ## Architecture
 
@@ -42,7 +42,7 @@ React 19 · TypeScript · Vite · vite-plugin-pwa (Workbox) · Google Apps Scrip
 ```bash
 npm install
 npm run dev      # demo mode
-npm test         # 42 tests
+npm test         # 46 tests
 npm run serveur  # local backend (family code WAXX-2027); then: VITE_API_URL=http://localhost:8787 npm run dev
 ```
 

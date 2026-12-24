@@ -46,6 +46,9 @@ const ENUMS: Record<string, (string | null)[]> = {
 /** Colonnes remplies uniquement par le serveur (qui a saisi, qui a décidé). */
 const SERVEUR_SEUL = ['saisie_par', 'decidee_par', 'date_decision'];
 
+/** Heures « HH:MM ». */
+const HEURES = ['heure_debut', 'heure_limite', 'heure_arrivee'];
+
 const OBLIGATOIRES: Partial<Record<TableName, string[]>> = {
   membres: ['nom'],
   tours: ['numero', 'date'],
@@ -110,8 +113,13 @@ function nettoyerChamps(table: TableName, src: unknown, partiel: boolean): Row |
     const t = cols.get(k);
     if (!t || SERVEUR_SEUL.includes(k)) continue;
     const val = convertir(v, t);
+    if (t === 'n' && val !== null && (k.startsWith('montant') || k.startsWith('amende_'))) {
+      const n = val as number;
+      if (n < 0 || n > 10_000_000 || !Number.isInteger(n)) return `Montant invalide pour ${k} : un nombre entier de FCFA, positif.`;
+    }
     const e = ENUMS[`${table}.${k}`];
     if (e && !e.includes(val as string | null)) return `Valeur non autorisée pour ${k}.`;
+    if (HEURES.includes(k) && val !== null && !/^([01]\d|2[0-3]):[0-5]\d/.test(String(val))) return `Heure invalide pour ${k}.`;
     out[k] = val;
   }
   if (!partiel) {

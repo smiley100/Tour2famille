@@ -305,3 +305,86 @@ describe('photos de profil proposées par les membres', () => {
     expect(appel({ action: 'photo_proposer', membre_id: 'm1', donnees: img('C') })).toMatchObject({ ok: false, erreur: 'bloque' });
   });
 });
+
+describe("garde-fous sur l'argent", () => {
+  function bureau() {
+    const s = serveur();
+    preparer(s.etat);
+    const admin = inscrire(s.appel, '771111111', null);
+    const tres = s.appel({ action: 'inscription', membre_id: 'm2', telephone: '773333333', pin: '1234', poste_demande: 'tresorerie' }) as any;
+    s.appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptes', key: { id: tres.compteId }, patch: { poste: 'tresorerie', poste_valide: true } }] });
+    return { ...s, admin, tres };
+  }
+
+  it('refuse les montants négatifs, à virgule ou absurdes, et les heures mal écrites', () => {
+    const { appel, tres } = bureau();
+    const r = appel({
+      action: 'ecrire',
+      jeton: tres.jeton,
+      ops: [
+        { kind: 'insert', table: 'amendes', row: { id: 'a1', membre_id: 'm1', type: 'autre', montant: -500 } },
+        { kind: 'update', table: 'reglages', key: { id: 1 }, patch: { montant_cotisation: 2500.5 } },
+        { kind: 'update', table: 'reglages', key: { id: 1 }, patch: { amende_retard_2: 1e12 } },
+        { kind: 'update', table: 'reglages', key: { id: 1 }, patch: { heure_limite: '25:99' } },
+        { kind: 'update', table: 'reglages', key: { id: 1 }, patch: { montant_cotisation: 3000, amende_absences: 1000 } },
+      ],
+    });
+    expect(r.resultats.slice(0, 4).every((x: string | null) => typeof x === 'string')).toBe(true);
+    expect(r.resultats[4]).toBeNull();
+  });
+
+  it("personne n'est juge et partie : sa propre amende, sa propre demande, le nom d'une autre", () => {
+    const { appel, etat, tres, admin } = bureau();
+    appel({
+      action: 'ecrire',
+      jeton: admin.jeton,
+      ops: [
+        { kind: 'insert', table: 'amendes', row: { id: 'a1', membre_id: 'm2', type: 'autre', montant: 500 } },
+        { kind: 'insert', table: 'amendes', row: { id: 'a2', membre_id: 'm3', type: 'autre', montant: 500 } },
+        { kind: 'insert', table: 'demandes', row: { id: 'd1', membre_id: 'm2', type: 'permission', tours: [] } },
+      ],
+    });
+    const r = appel({
+      action: 'ecrire',
+      jeton: tres.jeton,
+      ops: [
+        { kind: 'update', table: 'amendes', key: { id: 'a1' }, patch: { annulee: true, motif_annulation: 'oups' } },
+        { kind: 'update', table: 'amendes', key: { id: 'a1' }, patch: { montant: 0 } },
+        { kind: 'update', table: 'demandes', key: { id: 'd1' }, patch: { statut: 'acceptee' } },
+        { kind: 'insert', table: 'demandes', row: { id: 'd2', membre_id: 'm2', type: 'permission', tours: [], statut: 'acceptee' } },
+        { kind: 'update', table: 'comptes', key: { id: tres.compteId }, patch: { membre_id: 'm2' } },
+        { kind: 'update', table: 'amendes', key: { id: 'a1' }, patch: { payee: true } }, // payer sa propre amende : oui
+        { kind: 'update', table: 'amendes', key: { id: 'a2' }, patch: { annulee: true, motif_annulation: 'erreur' } }, // celle d'une autre : oui
+      ],
+    });
+    expect(r.resultats.slice(0, 4).map((x: string | null) => !!x)).toEqual([true, true, true, true]);
+    expect(r.resultats.slice(4)).toEqual([null, null, null]);
+    expect(etat.data.amendes.find((a) => a.id === 'a1')).toMatchObject({ annulee: false, montant: 500, payee: true });
+    // l'administratrice, elle, peut tout corriger
+    const adminCompte = etat.data.comptes.find((c) => c.id === admin.compteId)!;
+    adminCompte.membre_id = 'm1';
+    const a = appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'demandes', key: { id: 'd1' }, patch: { statut: 'acceptee' } }] });
+    expect(a.resultats).toEqual([null]);
+  });
+
+  it('un numéro est bloqué 6 h après 15 mauvais codes, et l’administratrice le voit au journal', () => {
+    const { appel, st, etat } = serveur();
+    inscrire(appel, '771111111', null);
+    for (let n = 0; n < 3; n++) {
+      for (let i = 0; i < 5; i++) appel({ action: 'connexion', telephone: '771111111', pin: '0000' });
+      st.effacerEchecs('tel:771111111'); // 15 minutes plus tard
+    }
+    expect(appel({ action: 'connexion', telephone: '771111111', pin: '1234' })).toMatchObject({ ok: false, erreur: 'bloque' });
+    expect(etat.journal.some((j) => j.action.startsWith('numéro bloqué'))).toBe(true);
+  });
+
+  it("ne montre pas les détails techniques d'une erreur", () => {
+    const { st } = serveur();
+    st.lire = () => {
+      throw new Error('Feuille « codes » introuvable, ligne 42');
+    };
+    const r = traiter({ action: 'charger', code: CODE }, st) as any;
+    expect(r).toMatchObject({ ok: false, erreur: 'serveur' });
+    expect(r.message).not.toMatch(/codes|42/);
+  });
+});

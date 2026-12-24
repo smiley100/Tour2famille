@@ -91,7 +91,7 @@ export function Seance({ id }: { id: string }) {
             <div style={{ width: `${pers.length ? (presentes / pers.length) * 100 : 0}%` }} />
           </div>
           <div className="petit gras" style={{ marginTop: 8 }}>
-            💰 {cag.payees} / {cag.cotisantes.length} ont cotisé · part de chaque hôte : {fcfa(cag.partHote)}
+            💰 {cag.payees} / {cag.cotisantes.length} ont cotisé · chaque hôte reçoit {fcfa(cag.partEncaissee)}{!cag.complete && cag.partHote !== null ? ` (sur ${fcfa(cag.partHote)} prévus)` : ''}
             {cag.manque !== null && cag.manque > 0 && ` · il manque ${fcfa(cag.manque)}`}
             {cag.complete && ' · cagnotte complète 🎉'}
           </div>
@@ -301,7 +301,7 @@ function Recap({ t, ouvert, onFermer }: { t: Tour; ouvert: boolean; onFermer: ()
       <div className="carte">
         <b>Cotisations : {fcfa(cag.encaisse, 'montant à fixer')}</b>
         <div className="texte-doux petit">
-          {cag.payees} / {cag.cotisantes.length} ont cotisé · part de chaque hôte : {fcfa(cag.partHote)}
+          {cag.payees} / {cag.cotisantes.length} ont cotisé · chaque hôte reçoit {fcfa(cag.partEncaissee)}{!cag.complete && cag.partHote !== null ? ` (sur ${fcfa(cag.partHote)} prévus)` : ''}
           {cag.manque ? ` · il manque ${fcfa(cag.manque)}` : ''}
         </div>
       </div>

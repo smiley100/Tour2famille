@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { applyOp } from './apply';
 import { BackendError, type Backend } from './backend';
 import { toast } from './toast';
-import { peutEcrire } from '../lib/perms';
+import { conflitInteret, peutEcrire } from '../lib/perms';
 import { EMPTY_DATA, type Compte, type Data, type Op } from '../lib/types';
 import { uuid } from '../lib/format';
 import { majPhotos } from './photos';
@@ -171,12 +171,15 @@ export async function refresh() {
 export function mutate(op: Op | Op[], opts: { skipCheck?: boolean; message?: string } = {}): boolean {
   const ops = Array.isArray(op) ? op : [op];
   if (!opts.skipCheck) {
+    let d = state.data;
+    const ctx = { compteId: state.me?.id ?? null, now: new Date().toISOString() };
     for (const o of ops) {
-      const refus = peutEcrire(state.me, o);
+      const refus = peutEcrire(state.me, o) ?? conflitInteret(d, state.me, o);
       if (refus) {
         toast(refus, 'error');
         return false;
       }
+      d = applyOp(d, o, ctx);
     }
   }
   for (const o of ops) queue.push({ id: uuid(), op: o, at: new Date().toISOString() });

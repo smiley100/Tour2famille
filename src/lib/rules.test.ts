@@ -102,6 +102,7 @@ describe('cotisations (4.4)', () => {
     expect(c.cotisantes).toHaveLength(3);
     expect(c.prevu).toBe(7500);
     expect(c.partHote).toBe(3750);
+    expect(c.partEncaissee).toBe(0); // personne n'a encore versé : les hôtes ne reçoivent que ce qui est encaissé
     expect(cotisationsDues(d)).toHaveLength(3);
   });
   it('garde le montant en vigueur à la date du tour', () => {

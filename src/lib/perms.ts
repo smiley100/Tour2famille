@@ -1,4 +1,4 @@
-import type { Compte, Op, Poste } from './types';
+import type { Compte, Data, Op, Poste } from './types';
 
 export interface Droits {
   admin: boolean;
@@ -66,6 +66,31 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
       if (champs.includes('compte_rendu') && !d.secretariat) return refus('secrétariat');
       return null;
     }
+  }
+  return null;
+}
+
+/**
+ * Pas de juge et partie (on parle d'argent) : une personne du bureau n'annule pas sa propre amende,
+ * ne décide pas de sa propre demande et ne se rattache pas au nom d'une autre. Seule l'administratrice le peut.
+ * `data` est l'état juste avant l'écriture.
+ */
+export function conflitInteret(data: Data, c: Compte | null, op: Op): string | null {
+  if (!c || c.est_admin || op.kind === 'rpc') return null;
+  const moi = c.membre_id;
+  const ligne = (table: 'amendes' | 'demandes', id: unknown) => (data[table] as { id: string; membre_id: string }[]).find((x) => x.id === id);
+  if (op.table === 'amendes') {
+    const cible = op.kind === 'update' ? ligne('amendes', op.key.id)?.membre_id : (op.row.membre_id as string);
+    const touche = op.kind === 'update' ? 'annulee' in op.patch || 'montant' in op.patch : op.row.annulee === true;
+    if (moi && cible === moi && touche) return 'Tu ne peux pas annuler ou changer ta propre amende : demande à l’administratrice.';
+  }
+  if (op.table === 'demandes') {
+    const cible = op.kind === 'update' ? ligne('demandes', op.key.id)?.membre_id : (op.row.membre_id as string);
+    const decide = op.kind === 'update' ? 'statut' in op.patch : !!op.row.statut && op.row.statut !== 'en_attente';
+    if (moi && cible === moi && decide) return 'Tu ne peux pas décider de ta propre demande : l’administratrice s’en charge.';
+  }
+  if (op.table === 'comptes' && op.kind === 'update' && op.patch.membre_id) {
+    if (data.comptes.some((x) => x.id !== c.id && x.membre_id === op.patch.membre_id)) return 'Ce nom est déjà rattaché à un autre compte du bureau.';
   }
   return null;
 }

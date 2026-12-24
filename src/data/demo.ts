@@ -1,7 +1,7 @@
 import { applyOp, commencerSeance, terminerTour } from './apply';
 import { BackendError, type Backend } from './backend';
 import { ajouterJours, aujourdhui, COULEURS_AVATAR } from '../lib/format';
-import { peutChangerPhoto, peutEcrire } from '../lib/perms';
+import { conflitInteret, peutChangerPhoto, peutEcrire } from '../lib/perms';
 import type { Annonce, Compte, Data, Demande, JournalEntry, Membre, Op, Poste, TableName, Tour } from '../lib/types';
 
 const DB_KEY = 'tdf-demo-db-v1';
@@ -214,7 +214,7 @@ export function createDemoBackend(): Backend {
       await new Promise((r) => setTimeout(r, 120));
       const db = load();
       const me = db.comptes.find((c) => c.id === currentPersona().id) ?? null;
-      const refus = peutEcrire(me, op);
+      const refus = peutEcrire(me, op) ?? conflitInteret(db, me, op);
       if (refus) throw new BackendError(refus, true);
       const ctx = { compteId: me?.id ?? null, now: new Date().toISOString() };
       const next = applyOp(db, op, ctx); // reproduit aussi les déclencheurs du serveur

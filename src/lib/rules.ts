@@ -152,7 +152,8 @@ export interface Cagnotte {
   prevu: number | null;
   encaisse: number | null;
   manque: number | null;
-  partHote: number | null;
+  partHote: number | null; // part prévue de chaque hôte
+  partEncaissee: number | null; // ce que chaque hôte reçoit avec l'argent réellement versé
   complete: boolean;
 }
 
@@ -173,6 +174,7 @@ export function cagnotte(data: Data, tour: Tour): Cagnotte {
     encaisse,
     manque,
     partHote: prevu === null ? null : Math.round(prevu / nbHotes),
+    partEncaissee: encaisse === null ? null : Math.floor(encaisse / nbHotes),
     complete: cotisantes.length > 0 && payees === cotisantes.length,
   };
 }
