@@ -312,7 +312,7 @@ function DetailMembre({ m, onFermer }: { m: Membre | null; onFermer: () => void 
   );
 }
 
-function ReglagesSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void }) {
+export function ReglagesSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void }) {
   const { data } = useApp();
   const r = data.reglages;
   const [f, setF] = useState<Record<string, string>>({});

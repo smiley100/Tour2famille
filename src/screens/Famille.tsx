@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { deciderPhoto, proposerPhoto, useMetaPhotos, usePhoto } from '../data/photos';
 import { portraitCarre } from '../lib/image';
 import { photoEnAttente } from '../lib/perms';
-import { prenom } from '../lib/format';
+import { fcfa, prenom } from '../lib/format';
 import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
@@ -10,6 +10,7 @@ import { useApp } from '../data/hooks';
 import { backendMode, loadJournal, mutate, setCompteId, setMoi } from '../data/store';
 import { activerSecurite, changerCodeSecret, envoyerCodeActivation, etatSecurite, session } from '../data/sheets';
 import { BureauSheet, QuiEsTuSheet } from './Bienvenue';
+import { ReglagesSheet } from './Caisse';
 import { ecrireReglageOuverture, lireReglageOuverture, type ReglageOuverture } from '../components/Ouverture';
 import { toast } from '../data/toast';
 import { aujourdhui, couleurAleatoire, dateHeure, telLien, uuid } from '../lib/format';
@@ -32,6 +33,7 @@ export function Famille() {
       <div className="contenu remonte">
         <MonCompte />
 
+        {droits.admin && <MontantsAdmin />}
         {droits.admin && <PhotosAValider />}
         {droits.admin && <Validations />}
 
@@ -276,6 +278,27 @@ function PhotoProposee({ membre }: { membre: Membre }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Raccourci pour l'administratrice : les mêmes réglages que Caisse > ⚙️ Réglages. */
+function MontantsAdmin() {
+  const { data } = useApp();
+  const [ouvert, setOuvert] = useState(false);
+  const r = data.reglages;
+  const f = (n: number | null) => (n === null ? 'à fixer' : fcfa(n));
+  return (
+    <Bloc icone="⚙️" titre="Montants et horaires">
+      <div className="liste petit">
+        <div>💰 Cotisation : <b>{f(r.montant_cotisation)}</b> par personne et par tour</div>
+        <div>⏰ Retard jusqu'à {r.heure_limite.replace(':', 'h')} : <b>{f(r.amende_retard_1)}</b> · après : <b>{f(r.amende_retard_2)}</b></div>
+        <div>🚫 2 absences de suite : <b>{f(r.amende_absences)}</b></div>
+      </div>
+      <button className="btn btn-secondaire" style={{ marginTop: 10 }} onClick={() => setOuvert(true)}>
+        Modifier les montants
+      </button>
+      <ReglagesSheet ouvert={ouvert} onFermer={() => setOuvert(false)} />
+    </Bloc>
   );
 }
 
