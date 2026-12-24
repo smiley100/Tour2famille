@@ -1,5 +1,5 @@
 /** Stockage en mémoire (ou dans un fichier JSON) : pour les tests et le serveur local de développement. */
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { EMPTY_DATA, type Data, type JournalEntry, type TableName } from '../lib/types';
 import { cleDe } from './schema';
 import type { CodeSecret, Stockage } from './core';
@@ -10,6 +10,8 @@ export interface EtatMemoire {
   journal: JournalEntry[];
   version: number;
   proprietes: Record<string, string>;
+  /** E-mails « envoyés » (tests et serveur local). */
+  mails?: { a: string; sujet: string; texte: string }[];
 }
 
 export function etatVide(codeFamille = 'TEST-1234'): EtatMemoire {
@@ -18,6 +20,7 @@ export function etatVide(codeFamille = 'TEST-1234'): EtatMemoire {
 
 export function stockageMemoire(etat: EtatMemoire, apresEcriture?: () => void): Stockage {
   const echecs = new Map<string, number>();
+  const cache = new Map<string, { v: string; fin: number }>();
   return {
     lire: () => structuredClone(etat.data),
     ecrire(table: TableName, lignes) {
@@ -55,5 +58,16 @@ export function stockageMemoire(etat: EtatMemoire, apresEcriture?: () => void): 
     effacerEchecs: (k) => void echecs.delete(k),
     verrou: (fn) => fn(),
     maintenant: () => new Date().toISOString(),
+    cacheLire(k) {
+      const e = cache.get(k);
+      return e && e.fin > Date.now() ? e.v : null;
+    },
+    cacheEcrire: (k, v, sec) => void cache.set(k, { v, fin: Date.now() + sec * 1000 }),
+    cacheEffacer: (k) => void cache.delete(k),
+    hasard: () => randomBytes(16).toString('hex'),
+    envoyerMail(a, sujet, texte) {
+      (etat.mails ??= []).push({ a, sujet, texte });
+      if (process.env.TDF_LOG_MAILS) console.log(`📧 à ${a} : ${sujet}`);
+    },
   };
 }

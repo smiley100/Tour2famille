@@ -34,6 +34,7 @@ function installer() { return TDF.installer(); }
 function sauvegarde() { return TDF.sauvegarde(); }
 function afficherCode() { return TDF.afficherCode(); }
 function nouveauCode() { return TDF.nouveauCode(); }
+function desactiverDoubleVerification() { return TDF.desactiverDoubleVerification(); }
 `;
 
 writeFileSync('apps-script/Code.gs', entete + res.outputFiles[0].text + points);

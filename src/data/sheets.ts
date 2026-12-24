@@ -15,6 +15,12 @@ export const session = {
   setCode: (c: string) => localStorage.setItem(K.code, c.trim()),
   oublierCode: () => localStorage.removeItem(K.code),
   jeton: () => localStorage.getItem(K.jeton),
+  /** Fin de la session du bureau (le jeton contient sa date d'expiration). */
+  expiration: (): number | null => {
+    const j = localStorage.getItem(K.jeton);
+    const exp = j ? Number(j.split('.')[1]) : NaN;
+    return Number.isFinite(exp) ? exp : null;
+  },
   compteId: () => localStorage.getItem(K.compte),
   connecter: (compteId: string, jeton: string) => {
     localStorage.setItem(K.compte, compteId);
@@ -93,10 +99,39 @@ export async function verifierCode(code: string): Promise<boolean> {
   }
 }
 
-export async function connexionBureau(telephone: string, pin: string) {
+export interface Verification {
+  defi: string;
+  question: string;
+  email: string;
+}
+
+/** Renvoie l'identifiant du compte, ou la deuxième étape à passer si la double vérification est active. */
+export async function connexionBureau(telephone: string, pin: string): Promise<{ compteId: string } | { verification: Verification }> {
   const r = await appel({ action: 'connexion', telephone, pin });
+  if (r.etape === 'verification') return { verification: { defi: r.defi as string, question: r.question as string, email: r.email as string } };
+  session.connecter(r.compteId as string, r.jeton as string);
+  return { compteId: r.compteId as string };
+}
+
+export async function verifierConnexion(defi: string, reponse: string, otp: string) {
+  const r = await appel({ action: 'verification', defi, reponse, otp });
   session.connecter(r.compteId as string, r.jeton as string);
   return r.compteId as string;
+}
+
+export async function etatSecurite() {
+  const r = await appel({ action: 'securite', jeton: session.jeton(), etape: 'etat' });
+  return { active: !!r.active, email: (r.email as string | null) ?? null, question: (r.question as string | null) ?? null };
+}
+
+export async function envoyerCodeActivation(email: string) {
+  const r = await appel({ action: 'securite', jeton: session.jeton(), etape: 'envoyer', email });
+  return r.email as string;
+}
+
+export async function activerSecurite(compteId: string, otp: string, question: string, reponse: string) {
+  const r = await appel({ action: 'securite', jeton: session.jeton(), etape: 'confirmer', otp, question, reponse });
+  session.connecter(compteId, r.jeton as string);
 }
 
 export async function inscriptionBureau(p: { nom: string; membre_id: string | null; telephone: string; pin: string; poste_demande: Poste | null }) {

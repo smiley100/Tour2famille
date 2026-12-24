@@ -8,6 +8,7 @@ import { Famille } from './screens/Famille';
 import { EcranCode, EcranQuiEsTu } from './screens/Bienvenue';
 import { aller, useRoute, type Onglet } from './lib/nav';
 import { refresh, setCompteId, startStore, useStore } from './data/store';
+import { toast } from './data/toast';
 import { createSheetsBackend, lireCodeDuLien, session, sheetsConfigured } from './data/sheets';
 import { demoDemandee, quitterDemo } from './data/modeDemo';
 import { createDemoBackend, currentPersona, PERSONAS, PERSONA_KEY, resetDemo } from './data/demo';
@@ -132,6 +133,15 @@ function AppDemo() {
   return <Coquille bandeau={bandeau} />;
 }
 
+function finDeSession(): boolean {
+  const exp = session.expiration();
+  if (exp !== null && exp < Date.now()) {
+    session.deconnecter();
+    return true;
+  }
+  return false;
+}
+
 function AppGoogle() {
   const [code, setCode] = useState<string | null>(() => {
     lireCodeDuLien();
@@ -140,7 +150,17 @@ function AppGoogle() {
   const { ready, loadError, loadRaison, moiId, me } = useStore();
 
   useEffect(() => {
-    if (code) void startStore(createSheetsBackend(), session.compteId());
+    if (!code) return;
+    finDeSession();
+    void startStore(createSheetsBackend(), session.compteId());
+    // Une session protégée (double vérification) se termine au bout de 8 heures : on repasse en simple membre.
+    const id = setInterval(() => {
+      if (finDeSession()) {
+        setCompteId(null);
+        toast('Ta session du bureau est terminée : reconnecte-toi dans l’onglet Famille.', 'info');
+      }
+    }, 30000);
+    return () => clearInterval(id);
   }, [code]);
 
   if (!code || loadRaison === 'code') {

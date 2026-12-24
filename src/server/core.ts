@@ -17,6 +17,10 @@ export interface CodeSecret {
   sel: string;
   hash: string;
   created_at: string;
+  /** Double vérification (facultative) : e-mail qui reçoit un code à chaque connexion, question secrète et empreinte de la réponse. */
+  email?: string;
+  question?: string;
+  reponse?: string;
 }
 
 export interface Stockage {
@@ -37,11 +41,21 @@ export interface Stockage {
   effacerEchecs(cle: string): void;
   verrou<T>(fn: () => T): T;
   maintenant(): string;
+  /** Mémoire de courte durée (codes reçus par e-mail). */
+  cacheLire(cle: string): string | null;
+  cacheEcrire(cle: string, valeur: string, secondes: number): void;
+  cacheEffacer(cle: string): void;
+  /** Un nombre au hasard, imprévisible (pour les codes envoyés par e-mail). */
+  hasard(): string;
+  envoyerMail(a: string, sujet: string, texte: string): void;
 }
 
 export type Reponse = { ok: true; [k: string]: unknown } | { ok: false; erreur: string; message: string };
 
 const DUREE_SESSION = 2 * 365 * 24 * 3600 * 1000; // 2 ans : on ne redemande pas le code à chaque fois
+/** Avec la double vérification, la session ne dure qu'une journée de séance : tout est redemandé à chaque connexion. */
+export const DUREE_SESSION_PROTEGEE = 8 * 3600 * 1000;
+const DUREE_CODE_MAIL = 600; // secondes
 const MAX_ECHECS = 5;
 const MAX_OPS = 50;
 
@@ -66,8 +80,8 @@ function egal(a: string, b: string): boolean {
   return x === 0;
 }
 
-export function creerJeton(st: Stockage, compteId: string, maintenant = Date.now()): string {
-  const exp = String(maintenant + DUREE_SESSION);
+export function creerJeton(st: Stockage, compteId: string, maintenant = Date.now(), duree = DUREE_SESSION): string {
+  const exp = String(maintenant + duree);
   return `${compteId}.${exp}.${st.hmac(compteId + '.' + exp, st.propriete('SECRET'))}`;
 }
 
@@ -164,6 +178,10 @@ export function traiter(req: unknown, st: Stockage): Reponse {
         return st.verrou(() => inscription(st, r));
       case 'pin':
         return st.verrou(() => changerPin(st, r));
+      case 'verification':
+        return verification(st, r);
+      case 'securite':
+        return st.verrou(() => securite(st, r));
       case 'ecrire':
         return st.verrou(() => ecrire(st, r));
       default:
@@ -184,7 +202,123 @@ function connexion(st: Stockage, r: Row): Reponse {
     return err('identifiants', 'Numéro ou code secret incorrect.');
   }
   st.effacerEchecs(cle);
+  if (code.email) {
+    // Double vérification : on envoie un code par e-mail et on demande la réponse à la question secrète.
+    envoyerCode(st, 'connexion:' + code.compte_id, code.email, code.sel, 'Ton code de connexion');
+    const exp = String(Date.now() + DUREE_CODE_MAIL * 1000);
+    const defi = `${code.compte_id}.${exp}.${st.hmac('defi.' + code.compte_id + '.' + exp, st.propriete('SECRET'))}`;
+    return { ok: true, etape: 'verification', defi, question: code.question ?? '', email: masquer(code.email) };
+  }
   return { ok: true, compteId: code.compte_id, jeton: creerJeton(st, code.compte_id) };
+}
+
+/** « aicha@gmail.com » → « ai•••@gmail.com » */
+export function masquer(email: string): string {
+  const [u, d] = email.split('@');
+  return (u.length <= 2 ? u[0] ?? '' : u.slice(0, 2)) + '•••@' + (d ?? '');
+}
+
+/** Réponse à la question secrète : sans accents, sans majuscules, espaces simplifiés. « Thiès » = « thies ». */
+export function normaliserReponse(r: unknown): string {
+  let s = String(r ?? '').toLowerCase();
+  try {
+    s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  } catch {
+    /* sans normalize : on garde tel quel */
+  }
+  return s.replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+const hashReponse = (st: Stockage, sel: string, rep: unknown) => st.sha256(sel + ':reponse:' + normaliserReponse(rep));
+
+function envoyerCode(st: Stockage, cle: string, email: string, sel: string, objet: string, extra: Row = {}) {
+  const n = parseInt(st.sha256(st.hasard()).slice(0, 12), 16) % 1000000;
+  const otp = String(n).padStart(6, '0');
+  st.cacheEcrire('otp:' + cle, JSON.stringify({ hash: st.sha256(sel + ':otp:' + otp), ...extra }), DUREE_CODE_MAIL);
+  st.envoyerMail(
+    email,
+    `🌺 Tour de famille : ${otp}`,
+    `${objet} : ${otp}\n\nIl est valable 10 minutes.\n\nSi ce n’est pas toi qui essaies de te connecter, change ton code secret dans l’application (onglet Famille) : quelqu’un connaît ton numéro et ton code à 4 chiffres.`,
+  );
+}
+
+function lireCodeMail(st: Stockage, cle: string): Row | null {
+  const v = st.cacheLire('otp:' + cle);
+  if (!v) return null;
+  try {
+    return JSON.parse(v) as Row;
+  } catch {
+    return null;
+  }
+}
+
+const otpValide = (o: unknown) => typeof o === 'string' && /^\d{6}$/.test(o.trim());
+
+/** Deuxième étape de la connexion : code reçu par e-mail + réponse à la question secrète. */
+function verification(st: Stockage, r: Row): Reponse {
+  const [id, exp, sig] = String(r.defi ?? '').split('.');
+  if (!id || !exp || !sig || !egal(sig, st.hmac('defi.' + id + '.' + exp, st.propriete('SECRET'))) || Number(exp) < Date.now()) {
+    return err('expire', 'Le code a expiré. Recommence la connexion.');
+  }
+  const cle = 'verif:' + id;
+  if (st.echecs(cle) >= MAX_ECHECS) return err('bloque', 'Trop d’essais. Attends 15 minutes et recommence la connexion.');
+  const code = st.lireCodes().find((c) => c.compte_id === id);
+  const attendu = lireCodeMail(st, 'connexion:' + id);
+  if (!code || !attendu) return err('expire', 'Le code a expiré. Recommence la connexion.');
+  const bonCode = otpValide(r.otp) && egal(String(attendu.hash), st.sha256(code.sel + ':otp:' + String(r.otp).trim()));
+  const bonneReponse = !!code.reponse && egal(code.reponse, hashReponse(st, code.sel, r.reponse));
+  if (!bonCode || !bonneReponse) {
+    st.noterEchec(cle);
+    if (st.echecs(cle) >= MAX_ECHECS) st.cacheEffacer('otp:connexion:' + id);
+    return err('identifiants', !bonCode ? 'Le code reçu par e-mail est incorrect.' : 'La réponse à ta question secrète est incorrecte.');
+  }
+  st.effacerEchecs(cle);
+  st.cacheEffacer('otp:connexion:' + id);
+  return { ok: true, compteId: id, jeton: creerJeton(st, id, Date.now(), DUREE_SESSION_PROTEGEE) };
+}
+
+/** Activer la double vérification sur son propre compte (la désactiver se fait depuis le classeur, par sa propriétaire). */
+function securite(st: Stockage, r: Row): Reponse {
+  const id = lireJeton(st, r.jeton);
+  if (!id) return err('session', 'Reconnecte-toi au bureau.');
+  const code = st.lireCodes().find((c) => c.compte_id === id);
+  if (!code) return err('donnees', 'Compte introuvable.');
+  const active = !!code.email;
+  if (r.etape === 'etat') return { ok: true, active, email: active ? masquer(code.email!) : null, question: code.question ?? null };
+  if (active) return err('deja', 'La double vérification est déjà active. Pour la changer, désactive-la d’abord depuis le classeur Google (menu 🌺 Tour de famille).');
+  if (r.etape === 'envoyer') {
+    const email = String(r.email ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return err('donnees', 'Adresse e-mail invalide.');
+    const cle = 'mail:' + id;
+    if (st.echecs(cle) >= MAX_ECHECS) return err('bloque', 'Trop d’envois. Attends 15 minutes.');
+    st.noterEchec(cle);
+    envoyerCode(st, 'activation:' + id, email, code.sel, 'Ton code pour activer la double vérification', { email });
+    return { ok: true, email: masquer(email) };
+  }
+  if (r.etape === 'confirmer') {
+    const question = String(r.question ?? '').trim().slice(0, 200);
+    if (question.length < 5) return err('donnees', 'Écris ta question secrète.');
+    if (normaliserReponse(r.reponse).length < 2) return err('donnees', 'Écris la réponse à ta question.');
+    const cle = 'verif:' + id;
+    if (st.echecs(cle) >= MAX_ECHECS) return err('bloque', 'Trop d’essais. Attends 15 minutes.');
+    const attendu = lireCodeMail(st, 'activation:' + id);
+    if (!attendu) return err('expire', 'Le code a expiré. Demande un nouveau code.');
+    if (!otpValide(r.otp) || !egal(String(attendu.hash), st.sha256(code.sel + ':otp:' + String(r.otp).trim()))) {
+      st.noterEchec(cle);
+      return err('identifiants', 'Le code reçu par e-mail est incorrect.');
+    }
+    st.cacheEffacer('otp:activation:' + id);
+    st.effacerEchecs(cle);
+    st.ecrireCode({ ...code, email: String(attendu.email), question, reponse: hashReponse(st, code.sel, r.reponse) });
+    const data = st.lire();
+    const compte = data.comptes.find((c) => c.id === id) ?? null;
+    st.journaliser([
+      { created_at: st.maintenant(), auteur_id: id, auteur_nom: nomAuteur(data, compte), action: 'double vérification activée', table_nom: 'comptes', ligne_id: id, ancienne: null, nouvelle: null },
+    ]);
+    // La session actuelle devient une session courte, comme après une connexion complète.
+    return { ok: true, jeton: creerJeton(st, id, Date.now(), DUREE_SESSION_PROTEGEE) };
+  }
+  return err('requete', 'Étape inconnue.');
 }
 
 function inscription(st: Stockage, r: Row): Reponse {
@@ -233,10 +367,11 @@ function changerPin(st: Stockage, r: Row): Reponse {
   if (!compte) return err('donnees', 'Compte introuvable.');
   const sel = uuid();
   st.ecrireCode({
+    ...code,
     compte_id: cible,
     telephone: code?.telephone ?? normaliserTel(compte.telephone),
-    sel,
-    hash: hashPin(st, sel, r.pin as string),
+    sel: code?.sel ?? sel,
+    hash: hashPin(st, code?.sel ?? sel, r.pin as string),
     created_at: st.maintenant(),
   });
   st.effacerEchecs('tel:' + (code?.telephone ?? ''));

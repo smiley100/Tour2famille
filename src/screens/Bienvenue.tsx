@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ouvrirDemo } from '../data/modeDemo';
 import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
 import { useApp } from '../data/hooks';
 import { refresh, setCompteId, setMoi, useStore } from '../data/store';
 import { toast } from '../data/toast';
-import { connexionBureau, ErreurServeur, inscriptionBureau, session, verifierCode } from '../data/sheets';
+import { connexionBureau, ErreurServeur, inscriptionBureau, session, verifierCode, verifierConnexion, type Verification } from '../data/sheets';
 import { prenom } from '../lib/format';
 import { trierMembres } from '../lib/rules';
 import { POSTES, POSTE_LABEL, type Poste } from '../lib/types';
@@ -142,8 +142,16 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
   const [membreId, setMembreId] = useState<string | null>(null);
   const [nom, setNom] = useState('');
   const [attente, setAttente] = useState(false);
+  const [verif, setVerif] = useState<Verification | null>(null);
+  const [reponse, setReponse] = useState('');
+  const [otp, setOtp] = useState('');
   const membre = data.membres.find((m) => m.id === (membreId ?? moi?.id));
   const premier = data.comptes.length === 0;
+  // À chaque ouverture : « J'ai déjà mon code » dès qu'un compte existe
+  useEffect(() => {
+    if (ouvert) setOnglet(data.comptes.length === 0 ? 'inscription' : 'connexion');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ouvert]);
 
   const fin = async (compteId: string, texte: string) => {
     setCompteId(compteId);
@@ -151,16 +159,38 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
     toast(texte);
     setPin('');
     setPin2('');
+    setVerif(null);
+    setReponse('');
+    setOtp('');
     onFermer();
   };
 
   const connecter = async () => {
     setAttente(true);
     try {
-      const id = await connexionBureau(tel, pin);
-      await fin(id, 'Te voilà connectée au bureau 💛');
+      const r = await connexionBureau(tel, pin);
+      if ('verification' in r) setVerif(r.verification);
+      else await fin(r.compteId, 'Te voilà connectée au bureau 💛');
     } catch (e) {
       toast(message(e), 'error');
+    } finally {
+      setAttente(false);
+    }
+  };
+
+  const valider = async () => {
+    if (!verif) return;
+    setAttente(true);
+    try {
+      const id = await verifierConnexion(verif.defi, reponse, otp);
+      await fin(id, 'Te voilà connectée au bureau 👑 (pour 8 heures)');
+    } catch (e) {
+      const raison = (e as { raison?: string }).raison;
+      toast(message(e), 'error');
+      if (raison === 'expire' || raison === 'bloque') {
+        setVerif(null);
+        setOtp('');
+      }
     } finally {
       setAttente(false);
     }
@@ -202,7 +232,7 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
   return (
     <Panneau ouvert={ouvert} onFermer={onFermer} titre="👑 Espace du bureau">
       <p className="texte-doux petit">Seules les responsables du bureau ont besoin d'un code. Les membres voient tout sans code.</p>
-      {!premier && (
+      {!premier && !verif && (
         <div className="segments">
           <button className={onglet === 'connexion' ? 'active' : ''} onClick={() => setOnglet('connexion')}>
             J'ai déjà mon code
@@ -212,7 +242,37 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
           </button>
         </div>
       )}
-      {onglet === 'connexion' ? (
+      {verif ? (
+        <>
+          <p className="bloc-vide">🔐 Double vérification : réponds à ta question et tape le code envoyé à <b>{verif.email}</b>.</p>
+          <Champ label={verif.question || 'Ta question secrète'}>
+            <input className="input" autoComplete="off" value={reponse} onChange={(e) => setReponse(e.target.value)} placeholder="Ta réponse" />
+          </Champ>
+          <Champ label="Code reçu par e-mail (6 chiffres)" aide="Regarde aussi dans les spams. Le code est valable 10 minutes.">
+            <input
+              className="input code-input"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="••••••"
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            />
+          </Champ>
+          <button className="btn btn-primaire btn-large" disabled={attente || otp.length !== 6 || !reponse.trim()} onClick={valider}>
+            {attente ? 'Vérification…' : 'Valider'}
+          </button>
+          <button
+            className="btn btn-fantome"
+            onClick={() => {
+              setVerif(null);
+              setOtp('');
+            }}
+          >
+            Recommencer
+          </button>
+        </>
+      ) : onglet === 'connexion' ? (
         <>
           {champTel}
           {champPin(pin, setPin, 'Mon code secret (4 chiffres)')}

@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
 import { useApp } from '../data/hooks';
 import { backendMode, loadJournal, mutate, setCompteId, setMoi } from '../data/store';
-import { changerCodeSecret, session } from '../data/sheets';
+import { activerSecurite, changerCodeSecret, envoyerCodeActivation, etatSecurite, session } from '../data/sheets';
 import { BureauSheet, QuiEsTuSheet } from './Bienvenue';
 import { toast } from '../data/toast';
 import { aujourdhui, couleurAleatoire, dateHeure, telLien, uuid } from '../lib/format';
@@ -116,7 +116,10 @@ function MonCompte() {
   const [bureau, setBureau] = useState(false);
   const [poste, setPoste] = useState(false);
   const [code, setCode] = useState(false);
+  const [securite, setSecurite] = useState(false);
   const demo = backendMode() === 'demo';
+  const fin = !demo && me ? session.expiration() : null;
+  const sessionCourte = fin !== null && fin - Date.now() < 24 * 3600 * 1000;
   const statut = !me
     ? 'Membre'
     : me.est_admin
@@ -138,6 +141,11 @@ function MonCompte() {
         <div className="corps">
           <div className="nom">{moi?.nom ?? me?.nom ?? (moiId === 'visiteuse' ? 'Visiteuse' : 'Tu n’as pas encore choisi ton nom')}</div>
           <div className="detail">{statut}</div>
+          {sessionCourte && (
+            <div className="detail">
+              🔐 Connectée jusqu'à {new Date(fin!).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h')}
+            </div>
+          )}
         </div>
         {me?.poste_demande && !me.poste_valide && !me.est_admin && <Pastille ton="peche">En attente</Pastille>}
       </div>
@@ -160,6 +168,11 @@ function MonCompte() {
         {!demo && me && (
           <button className="btn btn-secondaire btn-petit" onClick={() => setCode(true)}>
             🔒 Changer mon code
+          </button>
+        )}
+        {!demo && me && (
+          <button className={`btn ${me.est_admin && !sessionCourte ? 'btn-primaire' : 'btn-secondaire'} btn-petit`} onClick={() => setSecurite(true)}>
+            🔐 Double vérification
           </button>
         )}
         {!demo && me && (
@@ -190,8 +203,107 @@ function MonCompte() {
         </Panneau>
       )}
       {me && <NouveauCode ouvert={code} onFermer={() => setCode(false)} compteId={me.id} pour="toi" />}
+      {me && securite && <DoubleVerification onFermer={() => setSecurite(false)} compteId={me.id} />}
       {data.membres.length === 0 && !me && <p className="texte-doux petit">La liste de la famille est vide : le secrétariat doit d'abord saisir les noms.</p>}
     </section>
+  );
+}
+
+/** Double vérification : à chaque connexion, code à 4 chiffres + question secrète + code reçu par e-mail. */
+function DoubleVerification({ onFermer, compteId }: { onFermer: () => void; compteId: string }) {
+  const [etat, setEtat] = useState<{ active: boolean; email: string | null; question: string | null } | null>(null);
+  const [email, setEmail] = useState('');
+  const [envoye, setEnvoye] = useState<string | null>(null);
+  const [otp, setOtp] = useState('');
+  const [question, setQuestion] = useState('');
+  const [reponse, setReponse] = useState('');
+  const [attente, setAttente] = useState(false);
+  useEffect(() => {
+    etatSecurite()
+      .then(setEtat)
+      .catch((e) => toast((e as Error).message, 'error'));
+  }, []);
+  const agir = async (fn: () => Promise<void>) => {
+    setAttente(true);
+    try {
+      await fn();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setAttente(false);
+    }
+  };
+  return (
+    <Panneau ouvert onFermer={onFermer} titre="🔐 Double vérification">
+      {!etat ? (
+        <p className="texte-doux">Chargement…</p>
+      ) : etat.active ? (
+        <>
+          <p className="bloc-vide">
+            ✅ Active. À chaque connexion, on te demande ton code à 4 chiffres, la réponse à ta question et un code envoyé à <b>{etat.email}</b>. Ta session dure 8 heures.
+          </p>
+          <p className="petit">
+            <b>Ta question :</b> {etat.question}
+          </p>
+          <p className="texte-doux petit">
+            Pour changer d'e-mail ou de question, ou si tu ne reçois plus les codes : dans le classeur Google, menu 🌺 Tour de famille &gt; Désactiver la double vérification,
+            puis active-la de nouveau ici.
+          </p>
+        </>
+      ) : !envoye ? (
+        <>
+          <p className="texte-doux">
+            Une protection en plus : à chaque connexion, en plus de ton code à 4 chiffres, on te demandera la réponse à une question secrète et un code envoyé sur ton e-mail.
+          </p>
+          <Champ label="Mon adresse e-mail">
+            <input className="input" type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="prenom@gmail.com" />
+          </Champ>
+          <button
+            className="btn btn-primaire btn-large"
+            disabled={attente || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())}
+            onClick={() => agir(async () => setEnvoye(await envoyerCodeActivation(email)))}
+          >
+            {attente ? 'Envoi…' : 'Recevoir un code'}
+          </button>
+        </>
+      ) : (
+        <>
+          <Champ label={`Code reçu à ${envoye} (6 chiffres)`} aide="Regarde aussi dans les spams. Le code est valable 10 minutes.">
+            <input
+              className="input code-input"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="••••••"
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            />
+          </Champ>
+          <Champ label="Ma question secrète" aide="Une question dont toi seule connais la réponse (pas une date d'anniversaire que tout le monde connaît).">
+            <input className="input" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ex. : Le surnom que me donnait ma grand-mère ?" />
+          </Champ>
+          <Champ label="Ma réponse" aide="Majuscules et accents ne comptent pas.">
+            <input className="input" autoComplete="off" value={reponse} onChange={(e) => setReponse(e.target.value)} />
+          </Champ>
+          <button
+            className="btn btn-primaire btn-large"
+            disabled={attente || otp.length !== 6 || question.trim().length < 5 || reponse.trim().length < 2}
+            onClick={() =>
+              agir(async () => {
+                await activerSecurite(compteId, otp, question, reponse);
+                toast('Double vérification activée 🔐');
+                onFermer();
+              })
+            }
+          >
+            {attente ? 'Activation…' : 'Activer'}
+          </button>
+          <button className="btn btn-fantome" onClick={() => setEnvoye(null)}>
+            Changer d'adresse
+          </button>
+        </>
+      )}
+    </Panneau>
   );
 }
 

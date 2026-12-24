@@ -24,6 +24,7 @@ function cellule(v: unknown): unknown {
 function fauxGoogle() {
   const feuilles: { nom: string; data: unknown[][]; cachee: boolean }[] = [];
   const proprietes = new Map<string, string>();
+  const mails: { a: string; sujet: string; texte: string }[] = [];
   const cache = new Map<string, string>();
   const plage = (f: { data: unknown[][] }, r: number, c: number, nr = 1, nc = 1) => {
     const self = {
@@ -83,17 +84,18 @@ function fauxGoogle() {
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s: string) => ({ setMimeType() { return this; }, contenu: s }) },
     ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create: () => {} }) }) }) }) },
     DriveApp: {},
+    MailApp: { sendEmail: (a: string, sujet: string, texte: string) => void mails.push({ a, sujet, texte }) },
     Logger: { log: () => {} },
   };
-  return { google, feuilles, proprietes };
+  return { google, feuilles, proprietes, mails };
 }
 
 function charger() {
-  const { google, feuilles, proprietes } = fauxGoogle();
+  const { google, feuilles, proprietes, mails } = fauxGoogle();
   const ctx = vm.createContext({ ...google });
   vm.runInContext(readFileSync('apps-script/Code.gs', 'utf8'), ctx);
   const appel = (req: Record<string, unknown>) => JSON.parse(vm.runInContext('doPost', ctx)({ postData: { contents: JSON.stringify(req) } }).contenu);
-  return { ctx, appel, feuilles, proprietes };
+  return { ctx, appel, feuilles, proprietes, mails };
 }
 
 describe('apps-script/Code.gs dans une imitation de Google', () => {
@@ -143,5 +145,28 @@ describe('apps-script/Code.gs dans une imitation de Google', () => {
     const j = appel({ action: 'journal', code }).journal;
     expect(j.length).toBeGreaterThan(5);
     expect(j[0].auteur_nom).toBe('Rokhaya');
+  });
+
+  it('double vérification : e-mail, question secrète, et désactivation depuis le menu du classeur', () => {
+    const { ctx, appel, feuilles, proprietes, mails } = charger();
+    vm.runInContext('installer()', ctx);
+    const code = proprietes.get('CODE_FAMILLE')!;
+    const otp = () => /(\d{6})/.exec(mails.at(-1)!.sujet)![1];
+    const a = appel({ action: 'inscription', code, nom: 'Aïcha', telephone: '771234567', pin: '2580' });
+    expect(appel({ action: 'securite', code, jeton: a.jeton, etape: 'envoyer', email: 'aicha@example.com' }).ok).toBe(true);
+    expect(mails[0].a).toBe('aicha@example.com');
+    expect(appel({ action: 'securite', code, jeton: a.jeton, etape: 'confirmer', otp: otp(), question: 'Mon plat préféré ?', reponse: 'Thiéboudiène' }).ok).toBe(true);
+    const codes = feuilles.find((f) => f.nom === 'codes')!;
+    expect(codes.data[0]).toEqual(['compte_id', 'telephone', 'sel', 'hash', 'created_at', 'email', 'question', 'reponse']);
+    expect(codes.data[1][5]).toBe('aicha@example.com');
+
+    const c = appel({ action: 'connexion', code, telephone: '+221 77 123 45 67', pin: '2580' });
+    expect(c).toMatchObject({ ok: true, etape: 'verification', question: 'Mon plat préféré ?' });
+    expect(appel({ action: 'verification', code, defi: c.defi, otp: otp(), reponse: 'thieboudiene' }).ok).toBe(true);
+
+    vm.runInContext('desactiverDoubleVerification()', ctx);
+    const simple = appel({ action: 'connexion', code, telephone: '771234567', pin: '2580' });
+    expect(simple.jeton).toBeTruthy();
+    expect(simple.etape).toBeUndefined();
   });
 });

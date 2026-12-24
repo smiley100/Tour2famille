@@ -16,6 +16,7 @@ declare const ContentService: any;
 declare const DriveApp: any;
 declare const ScriptApp: any;
 declare const Logger: any;
+declare const MailApp: any;
 
 const TABLES = Object.keys(SCHEMA) as TableName[];
 const DOSSIER_SAUVEGARDES = 'Tour de famille - sauvegardes';
@@ -105,13 +106,16 @@ function stockageSheets(): Stockage {
         sel: String(c[2]),
         hash: String(c[3]),
         created_at: String(c[4]),
+        email: c[5] ? String(c[5]) : '',
+        question: c[6] ? String(c[6]) : '',
+        reponse: c[7] ? String(c[7]) : '',
       }));
     },
     ecrireCode(c) {
       const f = feuille('codes', CODES_COLS);
       const rows = lignes(f, CODES_COLS.length);
       const i = rows.findIndex((r) => String(r[0]) === c.compte_id);
-      const vals = [c.compte_id, c.telephone, c.sel, c.hash, c.created_at].map((v) => "'" + v);
+      const vals = [c.compte_id, c.telephone, c.sel, c.hash, c.created_at, c.email ?? '', c.question ?? '', c.reponse ?? ''].map((v) => (v ? "'" + v : ''));
       if (i >= 0) f.getRange(i + 2, 1, 1, CODES_COLS.length).setValues([vals]);
       else f.appendRow(vals);
     },
@@ -179,6 +183,11 @@ function stockageSheets(): Stockage {
       }
     },
     maintenant: () => new Date().toISOString(),
+    cacheLire: (k) => cache.get('c:' + k),
+    cacheEcrire: (k, v, sec) => cache.put('c:' + k, v, sec),
+    cacheEffacer: (k) => cache.remove('c:' + k),
+    hasard: () => Utilities.getUuid() + Utilities.getUuid(),
+    envoyerMail: (a, sujet, texte) => MailApp.sendEmail(a, sujet, texte, { name: 'Tour de famille' }),
   };
 }
 
@@ -218,7 +227,9 @@ export function installer() {
   for (const t of TABLES) feuille(t, SCHEMA[t].map((c) => c[0]));
   const reg = feuille('reglages', SCHEMA.reglages.map((c) => c[0]));
   if (reg.getLastRow() < 2) reg.appendRow(cellulesDepuisLigne('reglages', DEFAULT_REGLAGES as unknown as Record<string, unknown>));
-  feuille('codes', CODES_COLS).hideSheet();
+  const codes = feuille('codes', CODES_COLS);
+  codes.getRange(1, 1, 1, CODES_COLS.length).setValues([CODES_COLS]); // en-têtes à jour après une mise à jour du script
+  codes.hideSheet();
   feuille('journal', JOURNAL_COLS);
   if (!ScriptApp.getProjectTriggers().some((t: any) => t.getHandlerFunction() === 'sauvegarde')) {
     ScriptApp.newTrigger('sauvegarde').timeBased().everyDays(1).atHour(2).create();
@@ -279,6 +290,21 @@ export function nouveauCode() {
   afficherCode();
 }
 
+/** Si l'e-mail ou la question secrète sont perdus : seule la propriétaire du classeur peut enlever la double vérification. */
+export function desactiverDoubleVerification() {
+  const f = classeur().getSheetByName('codes');
+  if (!f || f.getLastRow() < 2) return alerte('Aucun compte n’a la double vérification.');
+  const n = f.getLastRow() - 1;
+  const plage = f.getRange(2, 6, n, 3);
+  const actifs = (plage.getValues() as unknown[][]).filter((r) => r[0]).length;
+  plage.setValues(Array.from({ length: n }, () => ['', '', '']));
+  alerte(
+    actifs
+      ? `Double vérification désactivée (${actifs} compte${actifs > 1 ? 's' : ''}). La connexion se fait de nouveau avec le numéro et le code à 4 chiffres ; tu peux la réactiver dans l’application (onglet Famille).`
+      : 'Aucun compte n’avait la double vérification.',
+  );
+}
+
 export function onOpen() {
   try {
     SpreadsheetApp.getUi()
@@ -288,6 +314,7 @@ export function onOpen() {
       .addItem('Sauvegarder maintenant', 'sauvegarde')
       .addSeparator()
       .addItem('Changer le code de la famille', 'nouveauCode')
+      .addItem('Désactiver la double vérification', 'desactiverDoubleVerification')
       .addToUi();
   } catch {
     /* ouvert hors du classeur */

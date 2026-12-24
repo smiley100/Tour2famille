@@ -166,3 +166,76 @@ describe('le gardien (serveur Google Sheets)', () => {
     expect(appel({ action: 'connexion', telephone: '772222222', pin: '1234' }).ok).toBe(false);
   });
 });
+
+describe('double vérification (administratrice)', () => {
+  const dernierCode = (etat: EtatMemoire) => /(\d{6})/.exec(etat.mails!.at(-1)!.sujet)![1];
+
+  function activer() {
+    const s = serveur();
+    const admin = inscrire(s.appel, '771111111', null, 'Aïcha');
+    expect(s.appel({ action: 'securite', jeton: admin.jeton, etape: 'etat' })).toMatchObject({ ok: true, active: false });
+    expect(s.appel({ action: 'securite', jeton: admin.jeton, etape: 'envoyer', email: 'pas-un-mail' }).ok).toBe(false);
+    expect(s.appel({ action: 'securite', jeton: admin.jeton, etape: 'envoyer', email: 'Aicha.Test@Gmail.com ' })).toMatchObject({ ok: true, email: 'ai•••@gmail.com' });
+    expect(s.etat.mails![0].a).toBe('aicha.test@gmail.com');
+    const otp = dernierCode(s.etat);
+    const conf = { action: 'securite', jeton: admin.jeton, etape: 'confirmer', question: 'Le nom de ma première maîtresse ?', reponse: 'Madame Ndèye Fall' };
+    expect(s.appel({ ...conf, otp: otp === '000000' ? '111111' : '000000' })).toMatchObject({ ok: false, erreur: 'identifiants' });
+    const r = s.appel({ ...conf, otp });
+    expect(r.ok).toBe(true);
+    return { ...s, admin, jetonCourt: r.jeton as string };
+  }
+
+  it("s'active avec un code reçu par e-mail, sans jamais garder la réponse en clair", () => {
+    const { etat, appel, admin, jetonCourt } = activer();
+    expect(etat.codes[0].email).toBe('aicha.test@gmail.com');
+    expect(etat.codes[0].reponse).not.toMatch(/fall/i);
+    expect(Number(jetonCourt.split('.')[1]) - Date.now()).toBeLessThan(8 * 3600 * 1000 + 5000);
+    expect(appel({ action: 'securite', jeton: admin.jeton, etape: 'etat' })).toMatchObject({ active: true, question: 'Le nom de ma première maîtresse ?' });
+    // impossible de la remplacer depuis l'application (par exemple avec un téléphone volé)
+    expect(appel({ action: 'securite', jeton: admin.jeton, etape: 'envoyer', email: 'pirate@mail.com' })).toMatchObject({ ok: false, erreur: 'deja' });
+    expect(etat.journal.some((j) => j.action === 'double vérification activée')).toBe(true);
+  });
+
+  it('demande à chaque connexion le code à 4 chiffres, la question secrète et le code e-mail', () => {
+    const { etat, appel } = activer();
+    const c = appel({ action: 'connexion', telephone: '771111111', pin: '1234' });
+    expect(c).toMatchObject({ ok: true, etape: 'verification', question: 'Le nom de ma première maîtresse ?', email: 'ai•••@gmail.com' });
+    expect(c.jeton).toBeUndefined();
+    const otp = dernierCode(etat);
+    expect(appel({ action: 'verification', defi: c.defi, otp, reponse: 'Madame Diop' })).toMatchObject({ ok: false, erreur: 'identifiants' });
+    expect(appel({ action: 'verification', defi: c.defi, otp: '12345', reponse: 'madame ndeye fall' })).toMatchObject({ ok: false });
+    expect(appel({ action: 'verification', defi: c.defi + 'x', otp, reponse: 'madame ndeye fall' })).toMatchObject({ ok: false, erreur: 'expire' });
+    const v = appel({ action: 'verification', defi: c.defi, otp, reponse: '  MADAME ndeye   FALL ' }); // accents, majuscules et espaces ignorés
+    expect(v.ok).toBe(true);
+    expect(Number((v.jeton as string).split('.')[1]) - Date.now()).toBeLessThan(8 * 3600 * 1000 + 5000);
+    // le même code ne sert qu'une fois
+    expect(appel({ action: 'verification', defi: c.defi, otp, reponse: 'madame ndeye fall' })).toMatchObject({ ok: false, erreur: 'expire' });
+    // une nouvelle connexion envoie un nouveau code
+    appel({ action: 'connexion', telephone: '771111111', pin: '1234' });
+    expect(etat.mails!.length).toBe(3);
+  });
+
+  it('bloque après 5 erreurs et efface le code envoyé', () => {
+    const { etat, appel } = activer();
+    const c = appel({ action: 'connexion', telephone: '771111111', pin: '1234' });
+    const otp = dernierCode(etat);
+    for (let i = 0; i < 5; i++) appel({ action: 'verification', defi: c.defi, otp, reponse: 'faux' });
+    expect(appel({ action: 'verification', defi: c.defi, otp, reponse: 'madame ndeye fall' })).toMatchObject({ ok: false, erreur: 'bloque' });
+  });
+
+  it('les autres membres du bureau gardent la connexion simple', () => {
+    const { appel } = activer();
+    inscrire(appel, '772222222', 'tresorerie', 'Sokhna');
+    const c = appel({ action: 'connexion', telephone: '772222222', pin: '1234' });
+    expect(c.jeton).toBeTruthy();
+    expect(c.etape).toBeUndefined();
+  });
+
+  it('changer son code à 4 chiffres garde la double vérification', () => {
+    const { etat, appel, jetonCourt } = activer();
+    expect(appel({ action: 'pin', jeton: jetonCourt, pin: '9876' }).ok).toBe(true);
+    const c = appel({ action: 'connexion', telephone: '771111111', pin: '9876' });
+    expect(c.etape).toBe('verification');
+    expect(appel({ action: 'verification', defi: c.defi, otp: dernierCode(etat), reponse: 'Madame Ndeye Fall' }).ok).toBe(true);
+  });
+});

@@ -3,6 +3,7 @@
  * npm run serveur  →  http://localhost:8787 (données dans dev-dist/donnees-locales.json)
  */
 import http from 'node:http';
+process.env.TDF_LOG_MAILS = '1'; // les codes « envoyés par e-mail » s'affichent dans la console
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { traiter } from './core';
 import { etatVide, stockageMemoire, type EtatMemoire } from './memoire';

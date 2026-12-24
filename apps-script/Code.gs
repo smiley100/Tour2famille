@@ -30,6 +30,7 @@ var TDF = (() => {
   var appsscript_exports = {};
   __export(appsscript_exports, {
     afficherCode: () => afficherCode,
+    desactiverDoubleVerification: () => desactiverDoubleVerification,
     doGet: () => doGet,
     doPost: () => doPost,
     installer: () => installer,
@@ -382,7 +383,7 @@ var TDF = (() => {
     reglages: [["id", "n"], ["heure_debut", "s"], ["heure_limite", "s"], ["amende_retard_1", "n"], ["amende_retard_2", "n"], ["montant_cotisation", "n"], ["amende_absences", "n"]]
   };
   var JOURNAL_COLS = ["id", "created_at", "auteur_id", "auteur_nom", "action", "table_nom", "ligne_id", "ancienne", "nouvelle"];
-  var CODES_COLS = ["compte_id", "telephone", "sel", "hash", "created_at"];
+  var CODES_COLS = ["compte_id", "telephone", "sel", "hash", "created_at", "email", "question", "reponse"];
   var ENUMS = {
     "presences.statut": ["presente", "absente", null],
     "tours.statut": ["a_venir", "en_cours", "termine", "annule"],
@@ -509,6 +510,8 @@ var TDF = (() => {
 
   // src/server/core.ts
   var DUREE_SESSION = 2 * 365 * 24 * 3600 * 1e3;
+  var DUREE_SESSION_PROTEGEE = 8 * 3600 * 1e3;
+  var DUREE_CODE_MAIL = 600;
   var MAX_ECHECS = 5;
   var MAX_OPS = 50;
   var err = (erreur, message) => ({ ok: false, erreur, message });
@@ -525,8 +528,8 @@ var TDF = (() => {
     for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
     return x === 0;
   }
-  function creerJeton(st, compteId, maintenant = Date.now()) {
-    const exp = String(maintenant + DUREE_SESSION);
+  function creerJeton(st, compteId, maintenant = Date.now(), duree = DUREE_SESSION) {
+    const exp = String(maintenant + duree);
     return `${compteId}.${exp}.${st.hmac(compteId + "." + exp, st.propriete("SECRET"))}`;
   }
   function lireJeton(st, jeton) {
@@ -620,6 +623,10 @@ var TDF = (() => {
           return st.verrou(() => inscription(st, r));
         case "pin":
           return st.verrou(() => changerPin(st, r));
+        case "verification":
+          return verification(st, r);
+        case "securite":
+          return st.verrou(() => securite(st, r));
         case "ecrire":
           return st.verrou(() => ecrire(st, r));
         default:
@@ -630,6 +637,7 @@ var TDF = (() => {
     }
   }
   function connexion(st, r) {
+    var _a;
     const tel = normaliserTel(r.telephone);
     const cle = "tel:" + tel;
     if (st.echecs(cle) >= MAX_ECHECS) return err("bloque", "Trop d’essais. Attends 15 minutes ou appelle l’administratrice.");
@@ -639,7 +647,115 @@ var TDF = (() => {
       return err("identifiants", "Numéro ou code secret incorrect.");
     }
     st.effacerEchecs(cle);
+    if (code.email) {
+      envoyerCode(st, "connexion:" + code.compte_id, code.email, code.sel, "Ton code de connexion");
+      const exp = String(Date.now() + DUREE_CODE_MAIL * 1e3);
+      const defi = `${code.compte_id}.${exp}.${st.hmac("defi." + code.compte_id + "." + exp, st.propriete("SECRET"))}`;
+      return { ok: true, etape: "verification", defi, question: (_a = code.question) != null ? _a : "", email: masquer(code.email) };
+    }
     return { ok: true, compteId: code.compte_id, jeton: creerJeton(st, code.compte_id) };
+  }
+  function masquer(email) {
+    var _a;
+    const [u, d] = email.split("@");
+    return (u.length <= 2 ? (_a = u[0]) != null ? _a : "" : u.slice(0, 2)) + "•••@" + (d != null ? d : "");
+  }
+  function normaliserReponse(r) {
+    let s = String(r != null ? r : "").toLowerCase();
+    try {
+      s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    } catch {
+    }
+    return s.replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  var hashReponse = (st, sel, rep) => st.sha256(sel + ":reponse:" + normaliserReponse(rep));
+  function envoyerCode(st, cle, email, sel, objet, extra = {}) {
+    const n = parseInt(st.sha256(st.hasard()).slice(0, 12), 16) % 1e6;
+    const otp = String(n).padStart(6, "0");
+    st.cacheEcrire("otp:" + cle, JSON.stringify({ hash: st.sha256(sel + ":otp:" + otp), ...extra }), DUREE_CODE_MAIL);
+    st.envoyerMail(
+      email,
+      `🌺 Tour de famille : ${otp}`,
+      `${objet} : ${otp}
+
+Il est valable 10 minutes.
+
+Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l’application (onglet Famille) : quelqu’un connaît ton numéro et ton code à 4 chiffres.`
+    );
+  }
+  function lireCodeMail(st, cle) {
+    const v = st.cacheLire("otp:" + cle);
+    if (!v) return null;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  var otpValide = (o) => typeof o === "string" && /^\d{6}$/.test(o.trim());
+  function verification(st, r) {
+    var _a;
+    const [id, exp, sig] = String((_a = r.defi) != null ? _a : "").split(".");
+    if (!id || !exp || !sig || !egal(sig, st.hmac("defi." + id + "." + exp, st.propriete("SECRET"))) || Number(exp) < Date.now()) {
+      return err("expire", "Le code a expiré. Recommence la connexion.");
+    }
+    const cle = "verif:" + id;
+    if (st.echecs(cle) >= MAX_ECHECS) return err("bloque", "Trop d’essais. Attends 15 minutes et recommence la connexion.");
+    const code = st.lireCodes().find((c) => c.compte_id === id);
+    const attendu = lireCodeMail(st, "connexion:" + id);
+    if (!code || !attendu) return err("expire", "Le code a expiré. Recommence la connexion.");
+    const bonCode = otpValide(r.otp) && egal(String(attendu.hash), st.sha256(code.sel + ":otp:" + String(r.otp).trim()));
+    const bonneReponse = !!code.reponse && egal(code.reponse, hashReponse(st, code.sel, r.reponse));
+    if (!bonCode || !bonneReponse) {
+      st.noterEchec(cle);
+      if (st.echecs(cle) >= MAX_ECHECS) st.cacheEffacer("otp:connexion:" + id);
+      return err("identifiants", !bonCode ? "Le code reçu par e-mail est incorrect." : "La réponse à ta question secrète est incorrecte.");
+    }
+    st.effacerEchecs(cle);
+    st.cacheEffacer("otp:connexion:" + id);
+    return { ok: true, compteId: id, jeton: creerJeton(st, id, Date.now(), DUREE_SESSION_PROTEGEE) };
+  }
+  function securite(st, r) {
+    var _a, _b, _c, _d;
+    const id = lireJeton(st, r.jeton);
+    if (!id) return err("session", "Reconnecte-toi au bureau.");
+    const code = st.lireCodes().find((c) => c.compte_id === id);
+    if (!code) return err("donnees", "Compte introuvable.");
+    const active = !!code.email;
+    if (r.etape === "etat") return { ok: true, active, email: active ? masquer(code.email) : null, question: (_a = code.question) != null ? _a : null };
+    if (active) return err("deja", "La double vérification est déjà active. Pour la changer, désactive-la d’abord depuis le classeur Google (menu 🌺 Tour de famille).");
+    if (r.etape === "envoyer") {
+      const email = String((_b = r.email) != null ? _b : "").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return err("donnees", "Adresse e-mail invalide.");
+      const cle = "mail:" + id;
+      if (st.echecs(cle) >= MAX_ECHECS) return err("bloque", "Trop d’envois. Attends 15 minutes.");
+      st.noterEchec(cle);
+      envoyerCode(st, "activation:" + id, email, code.sel, "Ton code pour activer la double vérification", { email });
+      return { ok: true, email: masquer(email) };
+    }
+    if (r.etape === "confirmer") {
+      const question = String((_c = r.question) != null ? _c : "").trim().slice(0, 200);
+      if (question.length < 5) return err("donnees", "Écris ta question secrète.");
+      if (normaliserReponse(r.reponse).length < 2) return err("donnees", "Écris la réponse à ta question.");
+      const cle = "verif:" + id;
+      if (st.echecs(cle) >= MAX_ECHECS) return err("bloque", "Trop d’essais. Attends 15 minutes.");
+      const attendu = lireCodeMail(st, "activation:" + id);
+      if (!attendu) return err("expire", "Le code a expiré. Demande un nouveau code.");
+      if (!otpValide(r.otp) || !egal(String(attendu.hash), st.sha256(code.sel + ":otp:" + String(r.otp).trim()))) {
+        st.noterEchec(cle);
+        return err("identifiants", "Le code reçu par e-mail est incorrect.");
+      }
+      st.cacheEffacer("otp:activation:" + id);
+      st.effacerEchecs(cle);
+      st.ecrireCode({ ...code, email: String(attendu.email), question, reponse: hashReponse(st, code.sel, r.reponse) });
+      const data = st.lire();
+      const compte = (_d = data.comptes.find((c) => c.id === id)) != null ? _d : null;
+      st.journaliser([
+        { created_at: st.maintenant(), auteur_id: id, auteur_nom: nomAuteur(data, compte), action: "double vérification activée", table_nom: "comptes", ligne_id: id, ancienne: null, nouvelle: null }
+      ]);
+      return { ok: true, jeton: creerJeton(st, id, Date.now(), DUREE_SESSION_PROTEGEE) };
+    }
+    return err("requete", "Étape inconnue.");
   }
   function inscription(st, r) {
     var _a, _b, _c, _d, _e;
@@ -675,7 +791,7 @@ var TDF = (() => {
     return { ok: true, compteId: id, jeton: creerJeton(st, id), admin: compte.est_admin };
   }
   function changerPin(st, r) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e;
     const auteurId = lireJeton(st, r.jeton);
     if (!auteurId) return err("session", "Reconnecte-toi au bureau.");
     const data = st.lire();
@@ -688,13 +804,14 @@ var TDF = (() => {
     if (!compte) return err("donnees", "Compte introuvable.");
     const sel = uuid();
     st.ecrireCode({
+      ...code,
       compte_id: cible,
       telephone: (_b = code == null ? void 0 : code.telephone) != null ? _b : normaliserTel(compte.telephone),
-      sel,
-      hash: hashPin(st, sel, r.pin),
+      sel: (_c = code == null ? void 0 : code.sel) != null ? _c : sel,
+      hash: hashPin(st, (_d = code == null ? void 0 : code.sel) != null ? _d : sel, r.pin),
       created_at: st.maintenant()
     });
-    st.effacerEchecs("tel:" + ((_c = code == null ? void 0 : code.telephone) != null ? _c : ""));
+    st.effacerEchecs("tel:" + ((_e = code == null ? void 0 : code.telephone) != null ? _e : ""));
     st.journaliser([
       { created_at: st.maintenant(), auteur_id: auteurId, auteur_nom: nomAuteur(data, auteur), action: "code secret changé", table_nom: "comptes", ligne_id: cible, ancienne: null, nouvelle: null }
     ]);
@@ -817,14 +934,18 @@ var TDF = (() => {
           telephone: String(c[1]),
           sel: String(c[2]),
           hash: String(c[3]),
-          created_at: String(c[4])
+          created_at: String(c[4]),
+          email: c[5] ? String(c[5]) : "",
+          question: c[6] ? String(c[6]) : "",
+          reponse: c[7] ? String(c[7]) : ""
         }));
       },
       ecrireCode(c) {
+        var _a, _b, _c;
         const f = feuille("codes", CODES_COLS);
         const rows = lignes(f, CODES_COLS.length);
         const i = rows.findIndex((r) => String(r[0]) === c.compte_id);
-        const vals = [c.compte_id, c.telephone, c.sel, c.hash, c.created_at].map((v) => "'" + v);
+        const vals = [c.compte_id, c.telephone, c.sel, c.hash, c.created_at, (_a = c.email) != null ? _a : "", (_b = c.question) != null ? _b : "", (_c = c.reponse) != null ? _c : ""].map((v) => v ? "'" + v : "");
         if (i >= 0) f.getRange(i + 2, 1, 1, CODES_COLS.length).setValues([vals]);
         else f.appendRow(vals);
       },
@@ -891,7 +1012,12 @@ var TDF = (() => {
           lock.releaseLock();
         }
       },
-      maintenant: () => (/* @__PURE__ */ new Date()).toISOString()
+      maintenant: () => (/* @__PURE__ */ new Date()).toISOString(),
+      cacheLire: (k) => cache.get("c:" + k),
+      cacheEcrire: (k, v, sec) => cache.put("c:" + k, v, sec),
+      cacheEffacer: (k) => cache.remove("c:" + k),
+      hasard: () => Utilities.getUuid() + Utilities.getUuid(),
+      envoyerMail: (a, sujet, texte) => MailApp.sendEmail(a, sujet, texte, { name: "Tour de famille" })
     };
   }
   function json(o) {
@@ -926,7 +1052,9 @@ var TDF = (() => {
     for (const t of TABLES) feuille(t, SCHEMA[t].map((c) => c[0]));
     const reg = feuille("reglages", SCHEMA.reglages.map((c) => c[0]));
     if (reg.getLastRow() < 2) reg.appendRow(cellulesDepuisLigne("reglages", DEFAULT_REGLAGES));
-    feuille("codes", CODES_COLS).hideSheet();
+    const codes = feuille("codes", CODES_COLS);
+    codes.getRange(1, 1, 1, CODES_COLS.length).setValues([CODES_COLS]);
+    codes.hideSheet();
     feuille("journal", JOURNAL_COLS);
     if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === "sauvegarde")) {
       ScriptApp.newTrigger("sauvegarde").timeBased().everyDays(1).atHour(2).create();
@@ -984,9 +1112,20 @@ Code de la famille : ${p.getProperty("CODE_FAMILLE")}
     ecrireLisezMoi();
     afficherCode();
   }
+  function desactiverDoubleVerification() {
+    const f = classeur().getSheetByName("codes");
+    if (!f || f.getLastRow() < 2) return alerte("Aucun compte n’a la double vérification.");
+    const n = f.getLastRow() - 1;
+    const plage = f.getRange(2, 6, n, 3);
+    const actifs = plage.getValues().filter((r) => r[0]).length;
+    plage.setValues(Array.from({ length: n }, () => ["", "", ""]));
+    alerte(
+      actifs ? `Double vérification désactivée (${actifs} compte${actifs > 1 ? "s" : ""}). La connexion se fait de nouveau avec le numéro et le code à 4 chiffres ; tu peux la réactiver dans l’application (onglet Famille).` : "Aucun compte n’avait la double vérification."
+    );
+  }
   function onOpen() {
     try {
-      SpreadsheetApp.getUi().createMenu("🌺 Tour de famille").addItem("1. Installer", "installer").addItem("Afficher le code de la famille", "afficherCode").addItem("Sauvegarder maintenant", "sauvegarde").addSeparator().addItem("Changer le code de la famille", "nouveauCode").addToUi();
+      SpreadsheetApp.getUi().createMenu("🌺 Tour de famille").addItem("1. Installer", "installer").addItem("Afficher le code de la famille", "afficherCode").addItem("Sauvegarder maintenant", "sauvegarde").addSeparator().addItem("Changer le code de la famille", "nouveauCode").addItem("Désactiver la double vérification", "desactiverDoubleVerification").addToUi();
     } catch {
     }
   }
@@ -1007,3 +1146,4 @@ function installer() { return TDF.installer(); }
 function sauvegarde() { return TDF.sauvegarde(); }
 function afficherCode() { return TDF.afficherCode(); }
 function nouveauCode() { return TDF.nouveauCode(); }
+function desactiverDoubleVerification() { return TDF.desactiverDoubleVerification(); }
