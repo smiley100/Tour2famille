@@ -6,6 +6,7 @@ import { useApp } from '../data/hooks';
 import { backendMode, loadJournal, mutate, setCompteId, setMoi } from '../data/store';
 import { activerSecurite, changerCodeSecret, envoyerCodeActivation, etatSecurite, session } from '../data/sheets';
 import { BureauSheet, QuiEsTuSheet } from './Bienvenue';
+import { ecrireReglageOuverture, lireReglageOuverture, type ReglageOuverture } from '../components/Ouverture';
 import { toast } from '../data/toast';
 import { aujourdhui, couleurAleatoire, dateHeure, telLien, uuid } from '../lib/format';
 import { classeur, telecharger, xlsx } from '../lib/export';
@@ -205,7 +206,39 @@ function MonCompte() {
       {me && <NouveauCode ouvert={code} onFermer={() => setCode(false)} compteId={me.id} pour="toi" />}
       {me && securite && <DoubleVerification onFermer={() => setSecurite(false)} compteId={me.id} />}
       {data.membres.length === 0 && !me && <p className="texte-doux petit">La liste de la famille est vide : le secrétariat doit d'abord saisir les noms.</p>}
+      <ReglageOuverture />
     </section>
+  );
+}
+
+function ReglageOuverture() {
+  const [v, setV] = useState(lireReglageOuverture());
+  const choix: [ReglageOuverture, string][] = [
+    ['son', '🔊 Avec son'],
+    ['muet', '🔇 Sans son'],
+    ['non', 'Désactivée'],
+  ];
+  return (
+    <div className="champ" style={{ marginTop: 14 }}>
+      <span className="label">🎬 Animation à l'ouverture (sur ce téléphone)</span>
+      <div className="choix">
+        {choix.map(([k, l]) => (
+          <button
+            key={k}
+            className={`puce ${v === k ? 'active' : ''}`}
+            onClick={() => {
+              ecrireReglageOuverture(k);
+              setV(k);
+            }}
+          >
+            {l}
+          </button>
+        ))}
+        <button className="puce" onClick={() => window.dispatchEvent(new Event('tdf-revoir-ouverture'))}>
+          ▶ Revoir
+        </button>
+      </div>
+    </div>
   );
 }
 

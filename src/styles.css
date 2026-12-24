@@ -1098,3 +1098,231 @@ textarea.input {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Photo de famille (accueil) */
+.photo-famille {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 22px;
+  overflow: hidden;
+  margin-bottom: 14px;
+  background: var(--rose-soft);
+  box-shadow: 0 8px 24px rgba(122, 62, 101, 0.18);
+}
+.photo-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.photo-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.photo-vide {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 2px dashed var(--rose);
+  border-radius: 22px;
+  background: var(--rose-soft);
+  color: var(--rose-dark);
+  font: inherit;
+  font-weight: 800;
+  font-size: 16px;
+}
+.photo-changer {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: rgba(30, 15, 22, 0.55);
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  font-size: 13px;
+  backdrop-filter: blur(4px);
+}
+.photo-envoi {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 247, 243, 0.75);
+  color: var(--prune);
+  font-weight: 800;
+}
+
+/* Animation d'ouverture */
+.ouverture {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #1e0f16;
+  overflow: hidden;
+  transition: opacity 0.45s ease;
+  cursor: pointer;
+}
+.ouverture.sortie {
+  opacity: 0;
+  pointer-events: none;
+}
+.ouverture-halo {
+  position: absolute;
+  width: 140vmax;
+  height: 140vmax;
+  background: radial-gradient(circle, rgba(226, 109, 138, 0.55) 0, rgba(226, 109, 138, 0.12) 22%, transparent 45%);
+  opacity: 0;
+  transform: scale(0.4);
+  animation: ouv-halo 1.6s 1.35s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+.ouverture-scene {
+  width: min(62vw, 280px);
+  height: min(62vw, 280px);
+  overflow: visible;
+}
+.ouverture-cercle {
+  animation: ouv-tour 1.45s cubic-bezier(0.55, 0, 0.35, 1) forwards;
+}
+.ouverture-point {
+  transform: translateY(-82px) scale(0);
+  animation:
+    ouv-arrivee 0.35s cubic-bezier(0.2, 1.6, 0.4, 1) forwards,
+    ouv-rassemble 0.3s cubic-bezier(0.6, 0, 0.9, 0.4) forwards;
+}
+.ouverture-fleur {
+  animation: ouv-pivote 1.6s 1.45s ease-out forwards;
+}
+.ouverture-autour {
+  opacity: 0;
+  transform: scale(0);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ouv-pop-autour 0.4s cubic-bezier(0.2, 1.8, 0.4, 1) forwards;
+}
+.ouverture-fleur .ouverture-petale {
+  transform: scale(0);
+  transform-origin: 0 0;
+  transform-box: view-box;
+  animation: ouv-petale 0.6s cubic-bezier(0.2, 1.5, 0.35, 1) forwards;
+}
+.ouverture-coeur {
+  fill: #f6b73c;
+  transform: scale(0);
+  animation: ouv-pop 0.4s 1.5s cubic-bezier(0.2, 1.8, 0.4, 1) forwards;
+}
+.ouverture-pollen {
+  fill: #fff3c4;
+  opacity: 0;
+  animation: ouv-apparait 0.3s 1.65s forwards;
+}
+.ouverture-onde {
+  fill: none;
+  stroke: #f9c6d3;
+  stroke-width: 3;
+  opacity: 0;
+  animation: ouv-onde 1s 1.42s ease-out forwards;
+}
+.ouverture-titre {
+  margin-top: 18px;
+  text-align: center;
+  color: #fff;
+  opacity: 0;
+  transform: translateY(14px);
+  animation: ouv-titre 0.7s 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+.ouverture-nom {
+  font-size: clamp(30px, 9vw, 44px);
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  text-shadow: 0 4px 24px rgba(226, 109, 138, 0.6);
+}
+.ouverture-sous {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f9c6d3;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+@keyframes ouv-arrivee {
+  to {
+    transform: translateY(-82px) scale(1);
+  }
+}
+@keyframes ouv-rassemble {
+  from {
+    transform: translateY(-82px) scale(1);
+  }
+  to {
+    transform: translateY(0) scale(0.3);
+    opacity: 0;
+  }
+}
+@keyframes ouv-tour {
+  to {
+    transform: rotate(250deg);
+  }
+}
+@keyframes ouv-petale {
+  to {
+    transform: scale(1);
+  }
+}
+@keyframes ouv-pivote {
+  to {
+    transform: rotate(18deg);
+  }
+}
+@keyframes ouv-pop-autour {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes ouv-pop {
+  to {
+    transform: scale(1);
+  }
+}
+@keyframes ouv-apparait {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ouv-onde {
+  from {
+    opacity: 0.9;
+    r: 40;
+  }
+  to {
+    opacity: 0;
+    r: 150;
+  }
+}
+@keyframes ouv-halo {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes ouv-titre {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

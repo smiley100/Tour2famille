@@ -1,12 +1,13 @@
 import { applyOp, commencerSeance, terminerTour } from './apply';
 import { BackendError, type Backend } from './backend';
 import { ajouterJours, aujourdhui, COULEURS_AVATAR } from '../lib/format';
-import { peutEcrire } from '../lib/perms';
+import { peutChangerPhoto, peutEcrire } from '../lib/perms';
 import type { Annonce, Compte, Data, Demande, JournalEntry, Membre, Op, Poste, TableName, Tour } from '../lib/types';
 
 const DB_KEY = 'tdf-demo-db-v1';
 const JOURNAL_KEY = 'tdf-demo-journal-v1';
 export const PERSONA_KEY = 'tdf-demo-persona';
+const PHOTOS_KEY = 'tdf-demo-photos';
 
 const NOMS = [
   'Awa Diop', 'Fatou Sarr', 'Mariama Ba', 'Khady Fall', 'Ndeye Gueye', 'Aminata Sow', 'Coumba Diallo',
@@ -186,6 +187,8 @@ export function resetDemo() {
   localStorage.removeItem(JOURNAL_KEY);
   localStorage.removeItem('tdf-snapshot-demo');
   localStorage.removeItem('tdf-outbox-demo');
+  localStorage.removeItem(PHOTOS_KEY);
+  localStorage.removeItem('tdf-photo-demo-famille');
 }
 
 export function currentPersona(): Persona {
@@ -230,6 +233,27 @@ export function createDemoBackend(): Backend {
       });
       localStorage.setItem(JOURNAL_KEY, JSON.stringify(journal.slice(0, 500)));
       emit(op.kind === 'rpc' ? 'tours' : op.table);
+    },
+    photosMeta() {
+      const p = JSON.parse(localStorage.getItem(PHOTOS_KEY) || '{}') as Record<string, { maj: string }>;
+      return { famille: 'demo', ...Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v.maj])) };
+    },
+    async photo(cle) {
+      const p = JSON.parse(localStorage.getItem(PHOTOS_KEY) || '{}') as Record<string, { donnees: string }>;
+      if (p[cle]) return p[cle].donnees;
+      return cle === 'famille' ? import.meta.env.BASE_URL + 'demo-famille.svg' : null;
+    },
+    async envoyerPhoto(cle, donnees) {
+      const me = load().comptes.find((c) => c.id === currentPersona().id) ?? null;
+      const refus = peutChangerPhoto(me, cle);
+      if (refus) throw new BackendError(refus, true);
+      const p = JSON.parse(localStorage.getItem(PHOTOS_KEY) || '{}');
+      p[cle] = { maj: new Date().toISOString(), donnees };
+      try {
+        localStorage.setItem(PHOTOS_KEY, JSON.stringify(p));
+      } catch {
+        throw new BackendError('Photo trop lourde pour la démonstration.', true);
+      }
     },
     subscribe(fn) {
       listeners.add(fn);

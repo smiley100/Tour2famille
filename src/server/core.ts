@@ -5,7 +5,7 @@
  */
 import { applyOp } from '../data/apply';
 import { uuid } from '../lib/base';
-import { peutEcrire } from '../lib/perms';
+import { peutChangerPhoto, peutEcrire } from '../lib/perms';
 import { POSTES, TABLE_KEYS, type Compte, type Data, type JournalEntry, type Poste, type TableName } from '../lib/types';
 import { cleDe, nettoyerOp } from './schema';
 
@@ -48,6 +48,10 @@ export interface Stockage {
   /** Un nombre au hasard, imprévisible (pour les codes envoyés par e-mail). */
   hasard(): string;
   envoyerMail(a: string, sujet: string, texte: string): void;
+  /** Photos : date de la dernière version de chacune (clé → date). */
+  lirePhotos(): Record<string, string>;
+  lirePhoto(cle: string): string | null;
+  ecrirePhoto(cle: string, donnees: string, maj: string, auteur: string): void;
 }
 
 export type Reponse = { ok: true; [k: string]: unknown } | { ok: false; erreur: string; message: string };
@@ -169,7 +173,11 @@ export function traiter(req: unknown, st: Stockage): Reponse {
       case 'version':
         return { ok: true, version: st.version() };
       case 'charger':
-        return { ok: true, version: st.version(), data: st.lire() };
+        return { ok: true, version: st.version(), data: st.lire(), photos: st.lirePhotos() };
+      case 'photo':
+        return { ok: true, donnees: typeof r.cle === 'string' ? st.lirePhoto(r.cle) : null };
+      case 'photo_envoyer':
+        return st.verrou(() => envoyerPhoto(st, r));
       case 'journal':
         return { ok: true, journal: st.lireJournal(r.tout === true) };
       case 'connexion':
@@ -379,6 +387,28 @@ function changerPin(st: Stockage, r: Row): Reponse {
     { created_at: st.maintenant(), auteur_id: auteurId, auteur_nom: nomAuteur(data, auteur), action: 'code secret changé', table_nom: 'comptes', ligne_id: cible, ancienne: null, nouvelle: null },
   ]);
   return { ok: true };
+}
+
+export const PHOTO_MAX = 600000; // caractères (environ 450 Ko d'image)
+const PHOTO_FORMAT = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+
+function envoyerPhoto(st: Stockage, r: Row): Reponse {
+  const id = lireJeton(st, r.jeton);
+  if (!id) return err('session', 'Reconnecte-toi au bureau (onglet Famille).');
+  const data = st.lire();
+  const compte = data.comptes.find((c) => c.id === id) ?? null;
+  const cle = String(r.cle ?? '');
+  const refus = peutChangerPhoto(compte, cle);
+  if (refus) return err('droits', refus);
+  const donnees = String(r.donnees ?? '');
+  if (donnees.length > PHOTO_MAX) return err('donnees', 'La photo est trop lourde.');
+  if (!PHOTO_FORMAT.test(donnees)) return err('donnees', 'Ce fichier n’est pas une photo.');
+  const maj = st.maintenant();
+  const nom = nomAuteur(data, compte);
+  st.ecrirePhoto(cle, donnees, maj, nom);
+  st.journaliser([{ created_at: maj, auteur_id: id, auteur_nom: nom, action: 'photo changée', table_nom: 'photos', ligne_id: cle, ancienne: null, nouvelle: null }]);
+  st.nouvelleVersion();
+  return { ok: true, maj };
 }
 
 function ecrire(st: Stockage, r: Row): Reponse {

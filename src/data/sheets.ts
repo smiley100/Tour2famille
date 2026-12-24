@@ -146,11 +146,22 @@ export async function changerCodeSecret(compteId: string, pin: string) {
 
 export function createSheetsBackend(): Backend {
   let version: string | null = null;
+  let photos: Record<string, string> = {};
   return {
     mode: 'sheets',
+    photosMeta: () => photos,
+    async photo(cle) {
+      const r = await appel({ action: 'photo', cle }, 45000);
+      return (r.donnees as string | null) ?? null;
+    },
+    async envoyerPhoto(cle, donnees) {
+      if (!session.jeton()) throw new ErreurServeur('Connecte-toi au bureau (onglet Famille) pour changer la photo.', 'session', true);
+      await appel({ action: 'photo_envoyer', jeton: session.jeton(), cle, donnees }, 60000);
+    },
     async loadAll(): Promise<Data> {
       const r = await appel({ action: 'charger' }, 45000);
       version = r.version as string;
+      photos = (r.photos as Record<string, string> | undefined) ?? {};
       return { ...EMPTY_DATA, ...(r.data as Data) };
     },
     async run(op: Op) {

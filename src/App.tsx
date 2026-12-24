@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { lireReglageOuverture, Ouverture } from './components/Ouverture';
 import { Panneau, Toasts } from './components/ui';
 import { Accueil } from './screens/Accueil';
 import { Tours, FicheTour } from './screens/Tours';
@@ -182,9 +183,23 @@ function AppGoogle() {
 const MODE_DEMO = !sheetsConfigured || demoDemandee();
 
 
+function avecOuverture() {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  return lireReglageOuverture() !== 'non';
+}
+
 export function App() {
+  const [ouverture, setOuverture] = useState(avecOuverture);
+  const finOuverture = useCallback(() => setOuverture(false), []);
+  useEffect(() => {
+    const revoir = () => setOuverture(true);
+    window.addEventListener('tdf-revoir-ouverture', revoir);
+    return () => window.removeEventListener('tdf-revoir-ouverture', revoir);
+  }, []);
   return (
     <>
+      {ouverture && <Ouverture onFin={finOuverture} />}
       {MODE_DEMO ? <AppDemo /> : <AppGoogle />}
       <Toasts />
     </>

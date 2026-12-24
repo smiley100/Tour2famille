@@ -29,6 +29,8 @@ export const SCHEMA: Record<TableName, [string, TypeCol][]> = {
 };
 
 export const JOURNAL_COLS = ['id', 'created_at', 'auteur_id', 'auteur_nom', 'action', 'table_nom', 'ligne_id', 'ancienne', 'nouvelle'];
+/** Photos découpées en morceaux (une cellule Google Sheets contient au plus 50 000 caractères). Rien n'est effacé : la dernière version fait foi. */
+export const PHOTOS_COLS = ['cle', 'maj', 'partie', 'total', 'donnees', 'auteur'];
 export const CODES_COLS = ['compte_id', 'telephone', 'sel', 'hash', 'created_at', 'email', 'question', 'reponse'];
 
 const ENUMS: Record<string, (string | null)[]> = {

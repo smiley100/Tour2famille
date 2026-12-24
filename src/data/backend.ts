@@ -18,4 +18,9 @@ export interface Backend {
   subscribe(onChange: (table: TableName | 'journal') => void): () => void;
   /** Les dernières entrées du journal (toutes si `tout`). */
   loadJournal(tout?: boolean): Promise<JournalEntry[]>;
+  /** Photos : date de la dernière version de chacune, connue au dernier chargement. */
+  photosMeta?(): Record<string, string>;
+  /** L'image (adresse « data: » ou lien) de la dernière version. */
+  photo?(cle: string): Promise<string | null>;
+  envoyerPhoto?(cle: string, donnees: string): Promise<void>;
 }

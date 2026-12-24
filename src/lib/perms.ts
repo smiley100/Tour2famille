@@ -69,3 +69,13 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
   }
   return null;
 }
+
+/** Qui peut changer quelle photo. */
+export function peutChangerPhoto(c: Compte | null, cle: string): string | null {
+  if (!c) return 'Connecte-toi au bureau pour changer la photo.';
+  if (cle === 'famille') {
+    if (c.est_admin || (c.poste_valide && (c.poste === 'communication' || c.poste === 'presidence'))) return null;
+    return 'Seules la communication, la présidence et l’administratrice changent la photo de famille.';
+  }
+  return 'Photo inconnue.';
+}

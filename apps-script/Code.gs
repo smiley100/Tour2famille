@@ -331,6 +331,14 @@ var TDF = (() => {
     }
     return null;
   }
+  function peutChangerPhoto(c, cle) {
+    if (!c) return "Connecte-toi au bureau pour changer la photo.";
+    if (cle === "famille") {
+      if (c.est_admin || c.poste_valide && (c.poste === "communication" || c.poste === "presidence")) return null;
+      return "Seules la communication, la présidence et l’administratrice changent la photo de famille.";
+    }
+    return "Photo inconnue.";
+  }
 
   // src/server/schema.ts
   var SCHEMA = {
@@ -383,6 +391,7 @@ var TDF = (() => {
     reglages: [["id", "n"], ["heure_debut", "s"], ["heure_limite", "s"], ["amende_retard_1", "n"], ["amende_retard_2", "n"], ["montant_cotisation", "n"], ["amende_absences", "n"]]
   };
   var JOURNAL_COLS = ["id", "created_at", "auteur_id", "auteur_nom", "action", "table_nom", "ligne_id", "ancienne", "nouvelle"];
+  var PHOTOS_COLS = ["cle", "maj", "partie", "total", "donnees", "auteur"];
   var CODES_COLS = ["compte_id", "telephone", "sel", "hash", "created_at", "email", "question", "reponse"];
   var ENUMS = {
     "presences.statut": ["presente", "absente", null],
@@ -614,7 +623,11 @@ var TDF = (() => {
         case "version":
           return { ok: true, version: st.version() };
         case "charger":
-          return { ok: true, version: st.version(), data: st.lire() };
+          return { ok: true, version: st.version(), data: st.lire(), photos: st.lirePhotos() };
+        case "photo":
+          return { ok: true, donnees: typeof r.cle === "string" ? st.lirePhoto(r.cle) : null };
+        case "photo_envoyer":
+          return st.verrou(() => envoyerPhoto(st, r));
         case "journal":
           return { ok: true, journal: st.lireJournal(r.tout === true) };
         case "connexion":
@@ -817,6 +830,27 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     ]);
     return { ok: true };
   }
+  var PHOTO_MAX = 6e5;
+  var PHOTO_FORMAT = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+  function envoyerPhoto(st, r) {
+    var _a, _b, _c;
+    const id = lireJeton(st, r.jeton);
+    if (!id) return err("session", "Reconnecte-toi au bureau (onglet Famille).");
+    const data = st.lire();
+    const compte = (_a = data.comptes.find((c) => c.id === id)) != null ? _a : null;
+    const cle = String((_b = r.cle) != null ? _b : "");
+    const refus = peutChangerPhoto(compte, cle);
+    if (refus) return err("droits", refus);
+    const donnees = String((_c = r.donnees) != null ? _c : "");
+    if (donnees.length > PHOTO_MAX) return err("donnees", "La photo est trop lourde.");
+    if (!PHOTO_FORMAT.test(donnees)) return err("donnees", "Ce fichier n’est pas une photo.");
+    const maj = st.maintenant();
+    const nom = nomAuteur(data, compte);
+    st.ecrirePhoto(cle, donnees, maj, nom);
+    st.journaliser([{ created_at: maj, auteur_id: id, auteur_nom: nom, action: "photo changée", table_nom: "photos", ligne_id: cle, ancienne: null, nouvelle: null }]);
+    st.nouvelleVersion();
+    return { ok: true, maj };
+  }
   function ecrire(st, r) {
     var _a;
     const compteId = lireJeton(st, r.jeton);
@@ -1017,8 +1051,39 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
       cacheEcrire: (k, v, sec) => cache.put("c:" + k, v, sec),
       cacheEffacer: (k) => cache.remove("c:" + k),
       hasard: () => Utilities.getUuid() + Utilities.getUuid(),
-      envoyerMail: (a, sujet, texte) => MailApp.sendEmail(a, sujet, texte, { name: "Tour de famille" })
+      envoyerMail: (a, sujet, texte) => MailApp.sendEmail(a, sujet, texte, { name: "Tour de famille" }),
+      lirePhotos() {
+        const res = {};
+        for (const [cle, maj] of lignes(feuillePhotos(), 2)) {
+          const k = String(cle);
+          const m = maj instanceof Date ? maj.toISOString() : String(maj);
+          if (k && (!res[k] || m > res[k])) res[k] = m;
+        }
+        return res;
+      },
+      lirePhoto(cle) {
+        const f = feuillePhotos();
+        const rows = lignes(f, 4);
+        const maj = this.lirePhotos()[cle];
+        if (!maj) return null;
+        const debut = rows.findIndex((r) => String(r[0]) === cle && (r[1] instanceof Date ? r[1].toISOString() : String(r[1])) === maj && Number(r[2]) === 0);
+        if (debut < 0) return null;
+        const total = Number(rows[debut][3]);
+        const morceaux = f.getRange(debut + 2, 5, total, 1).getValues();
+        return morceaux.map((m) => String(m[0])).join("");
+      },
+      ecrirePhoto(cle, donnees, maj, auteur) {
+        const f = feuillePhotos();
+        const n = Math.ceil(donnees.length / TAILLE_MORCEAU);
+        const vals = Array.from({ length: n }, (_, i) => ["'" + cle, "'" + maj, i, n, "'" + donnees.slice(i * TAILLE_MORCEAU, (i + 1) * TAILLE_MORCEAU), versCellule(auteur, "s")]);
+        f.getRange(f.getLastRow() + 1, 1, n, PHOTOS_COLS.length).setValues(vals);
+      }
     };
+  }
+  var TAILLE_MORCEAU = 45e3;
+  function feuillePhotos() {
+    const f = feuille("photos", PHOTOS_COLS);
+    return f;
   }
   function json(o) {
     return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
@@ -1056,6 +1121,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     codes.getRange(1, 1, 1, CODES_COLS.length).setValues([CODES_COLS]);
     codes.hideSheet();
     feuille("journal", JOURNAL_COLS);
+    feuillePhotos().hideSheet();
     if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === "sauvegarde")) {
       ScriptApp.newTrigger("sauvegarde").timeBased().everyDays(1).atHour(2).create();
     }

@@ -169,4 +169,19 @@ describe('apps-script/Code.gs dans une imitation de Google', () => {
     expect(simple.jeton).toBeTruthy();
     expect(simple.etape).toBeUndefined();
   });
+
+  it('photo de famille découpée en morceaux puis recollée', () => {
+    const { ctx, appel, feuilles, proprietes } = charger();
+    vm.runInContext('installer()', ctx);
+    const code = proprietes.get('CODE_FAMILLE')!;
+    const a = appel({ action: 'inscription', code, nom: 'Aïcha', telephone: '771234567', pin: '2580' });
+    const b64 = Array.from({ length: 130000 }, (_, i) => 'AB+/9z='[i % 6]).join('');
+    const img = 'data:image/jpeg;base64,+' + b64.replace(/=/g, 'Q');
+    expect(appel({ action: 'photo_envoyer', code, jeton: a.jeton, cle: 'famille', donnees: img }).ok).toBe(true);
+    const f = feuilles.find((x) => x.nom === 'photos')!;
+    expect(f.cachee).toBe(true);
+    expect(f.data.length).toBe(1 + 3); // en-tête + 3 morceaux
+    expect(appel({ action: 'photo', code, cle: 'famille' }).donnees).toBe(img);
+    expect(Object.keys(appel({ action: 'charger', code }).photos)).toEqual(['famille']);
+  });
 });

@@ -4,7 +4,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { traiter, type CodeSecret, type Stockage } from './core';
-import { CODES_COLS, JOURNAL_COLS, SCHEMA, cellulesDepuisLigne, cleDe, ligneDepuisCellules, reglagesDepuis, versCellule } from './schema';
+import { CODES_COLS, JOURNAL_COLS, PHOTOS_COLS, SCHEMA, cellulesDepuisLigne, cleDe, ligneDepuisCellules, reglagesDepuis, versCellule } from './schema';
 import { DEFAULT_REGLAGES, EMPTY_DATA, type Data, type JournalEntry, type TableName } from '../lib/types';
 
 declare const SpreadsheetApp: any;
@@ -188,7 +188,40 @@ function stockageSheets(): Stockage {
     cacheEffacer: (k) => cache.remove('c:' + k),
     hasard: () => Utilities.getUuid() + Utilities.getUuid(),
     envoyerMail: (a, sujet, texte) => MailApp.sendEmail(a, sujet, texte, { name: 'Tour de famille' }),
+    lirePhotos() {
+      const res: Record<string, string> = {};
+      for (const [cle, maj] of lignes(feuillePhotos(), 2)) {
+        const k = String(cle);
+        const m = maj instanceof Date ? maj.toISOString() : String(maj);
+        if (k && (!res[k] || m > res[k])) res[k] = m;
+      }
+      return res;
+    },
+    lirePhoto(cle) {
+      const f = feuillePhotos();
+      const rows = lignes(f, 4);
+      const maj = this.lirePhotos()[cle];
+      if (!maj) return null;
+      // Les morceaux d'une même version ont été écrits ensemble, à la suite
+      const debut = rows.findIndex((r) => String(r[0]) === cle && (r[1] instanceof Date ? r[1].toISOString() : String(r[1])) === maj && Number(r[2]) === 0);
+      if (debut < 0) return null;
+      const total = Number(rows[debut][3]);
+      const morceaux = f.getRange(debut + 2, 5, total, 1).getValues() as unknown[][];
+      return morceaux.map((m) => String(m[0])).join('');
+    },
+    ecrirePhoto(cle, donnees, maj, auteur) {
+      const f = feuillePhotos();
+      const n = Math.ceil(donnees.length / TAILLE_MORCEAU);
+      const vals = Array.from({ length: n }, (_, i) => ["'" + cle, "'" + maj, i, n, "'" + donnees.slice(i * TAILLE_MORCEAU, (i + 1) * TAILLE_MORCEAU), versCellule(auteur, 's')]);
+      f.getRange(f.getLastRow() + 1, 1, n, PHOTOS_COLS.length).setValues(vals);
+    },
   };
+}
+
+const TAILLE_MORCEAU = 45000;
+function feuillePhotos() {
+  const f = feuille('photos', PHOTOS_COLS);
+  return f;
 }
 
 function json(o: unknown) {
@@ -231,6 +264,7 @@ export function installer() {
   codes.getRange(1, 1, 1, CODES_COLS.length).setValues([CODES_COLS]); // en-têtes à jour après une mise à jour du script
   codes.hideSheet();
   feuille('journal', JOURNAL_COLS);
+  feuillePhotos().hideSheet();
   if (!ScriptApp.getProjectTriggers().some((t: any) => t.getHandlerFunction() === 'sauvegarde')) {
     ScriptApp.newTrigger('sauvegarde').timeBased().everyDays(1).atHour(2).create();
   }

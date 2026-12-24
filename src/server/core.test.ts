@@ -239,3 +239,31 @@ describe('double vérification (administratrice)', () => {
     expect(appel({ action: 'verification', defi: c.defi, otp: dernierCode(etat), reponse: 'Madame Ndeye Fall' }).ok).toBe(true);
   });
 });
+
+describe('photo de famille', () => {
+  const photo = (n: number) => 'data:image/jpeg;base64,' + 'A'.repeat(n);
+  it('la communication, la présidence ou l’administratrice la changent ; tout le monde (avec le code) la voit', () => {
+    const { appel, etat } = serveur();
+    const admin = inscrire(appel, '771111111', null);
+    const amb = inscrire(appel, '772222222', 'ambiance');
+    const com = inscrire(appel, '773333333', 'communication');
+    appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptes', key: { id: amb.compteId }, patch: { poste: 'ambiance', poste_valide: true } }] });
+    expect(appel({ action: 'photo_envoyer', jeton: amb.jeton, cle: 'famille', donnees: photo(100) })).toMatchObject({ ok: false, erreur: 'droits' });
+    expect(appel({ action: 'photo_envoyer', jeton: com.jeton, cle: 'famille', donnees: photo(100) })).toMatchObject({ ok: false, erreur: 'droits' }); // poste pas encore validé
+    appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptes', key: { id: com.compteId }, patch: { poste: 'communication', poste_valide: true } }] });
+    expect(appel({ action: 'photo_envoyer', jeton: com.jeton, cle: 'famille', donnees: 'javascript:alert(1)' })).toMatchObject({ ok: false, erreur: 'donnees' });
+    expect(appel({ action: 'photo_envoyer', jeton: com.jeton, cle: 'famille', donnees: photo(700000) })).toMatchObject({ ok: false, erreur: 'donnees' });
+    expect(appel({ action: 'photo_envoyer', jeton: com.jeton, cle: 'membre:x', donnees: photo(100) }).ok).toBe(false);
+    const v = appel({ action: 'version' }).version;
+    expect(appel({ action: 'photo_envoyer', jeton: com.jeton, cle: 'famille', donnees: photo(100) }).ok).toBe(true);
+    expect(appel({ action: 'version' }).version).not.toBe(v);
+    expect(appel({ action: 'charger' }).photos).toHaveProperty('famille');
+    expect(appel({ action: 'photo', cle: 'famille' }).donnees).toBe(photo(100));
+    expect(traiter({ action: 'photo', cle: 'famille', code: 'FAUX' }, stockageMemoire(etat))).toMatchObject({ ok: false, erreur: 'code' });
+    // une nouvelle photo remplace l'ancienne à l'affichage, l'ancienne est gardée
+    appel({ action: 'photo_envoyer', jeton: admin.jeton, cle: 'famille', donnees: photo(200) });
+    expect(appel({ action: 'photo', cle: 'famille' }).donnees).toBe(photo(200));
+    expect(etat.photos).toHaveLength(2);
+    expect(etat.journal.filter((j) => j.action === 'photo changée')).toHaveLength(2);
+  });
+});

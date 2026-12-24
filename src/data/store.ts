@@ -5,6 +5,7 @@ import { toast } from './toast';
 import { peutEcrire } from '../lib/perms';
 import { EMPTY_DATA, type Compte, type Data, type Op } from '../lib/types';
 import { uuid } from '../lib/format';
+import { majPhotos } from './photos';
 
 /**
  * Le magasin de données de l'application.
@@ -154,6 +155,7 @@ export async function refresh() {
   if (!backend) return;
   try {
     server = await backend.loadAll();
+    if (backend.photosMeta) majPhotos(backend.photosMeta());
     saveSnapshot();
     recompute({ ready: true, online: true, lastSync: new Date().toISOString(), loadError: null, loadRaison: null });
   } catch (e) {
@@ -234,6 +236,10 @@ async function flush() {
 export async function loadJournal(tout = false) {
   if (!backend) return [];
   return backend.loadJournal(tout);
+}
+
+export function backendActuel() {
+  return backend;
 }
 
 export function backendMode() {

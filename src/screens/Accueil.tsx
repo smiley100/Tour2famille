@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
@@ -6,6 +6,10 @@ import { TirageSheet } from './Tirage';
 import { QuiEsTuSheet } from './Bienvenue';
 import { binome, useApp } from '../data/hooks';
 import { mutate } from '../data/store';
+import { envoyerPhoto, usePhoto } from '../data/photos';
+import { toast } from '../data/toast';
+import { reduireImage } from '../lib/image';
+import { peutChangerPhoto } from '../lib/perms';
 import { aller } from '../lib/nav';
 import { compteARebours, dateAbregee, dateCourte, dateHeure, dateTitre, fcfa, heure, prenom, uuid } from '../lib/format';
 import {
@@ -58,6 +62,7 @@ export function Accueil() {
         sous={moi ? `Bonjour ${prenom(moi.nom)} 💛` : me ? `Bonjour ${prenom(me.nom)} 💛` : 'Bienvenue 💛'}
       />
       <div className="contenu remonte">
+        <PhotoFamille />
         <MaSituation />
 
         {/* 1. Prochain tour */}
@@ -200,6 +205,54 @@ export function Accueil() {
       <AnnonceSheet ouvert={annonceOuverte} onFermer={() => setAnnonceOuverte(false)} />
       <TirageSheet ouvert={tirageOuvert} onFermer={() => setTirageOuvert(false)} />
     </>
+  );
+}
+
+/** La photo de famille, en haut de l'accueil. Rangée dans le classeur, jamais dans le code public. */
+function PhotoFamille() {
+  const { me } = useApp();
+  const src = usePhoto('famille');
+  const peut = !peutChangerPhoto(me, 'famille');
+  const [envoi, setEnvoi] = useState(false);
+  const [grande, setGrande] = useState(false);
+  const champ = useRef<HTMLInputElement>(null);
+  if (!src && !peut) return null;
+  const choisir = async (f: File | undefined) => {
+    if (!f) return;
+    setEnvoi(true);
+    try {
+      await envoyerPhoto('famille', await reduireImage(f));
+      toast('Photo de famille enregistrée 📸');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setEnvoi(false);
+      if (champ.current) champ.current.value = '';
+    }
+  };
+  return (
+    <section className="photo-famille">
+      {src ? (
+        <button className="photo-image" onClick={() => setGrande(true)} aria-label="Agrandir la photo de famille">
+          <img src={src} alt="Notre famille" />
+        </button>
+      ) : (
+        <button className="photo-vide" onClick={() => champ.current?.click()} disabled={envoi}>
+          <span style={{ fontSize: 34 }}>📷</span>
+          Ajouter la photo de famille
+        </button>
+      )}
+      {src && peut && (
+        <button className="photo-changer" onClick={() => champ.current?.click()} disabled={envoi}>
+          📷 Changer
+        </button>
+      )}
+      {envoi && <div className="photo-envoi">Envoi de la photo…</div>}
+      <input ref={champ} type="file" accept="image/*" hidden onChange={(e) => void choisir(e.target.files?.[0])} />
+      <Panneau ouvert={grande} onFermer={() => setGrande(false)} titre="Notre famille 💛">
+        {src && <img src={src} alt="Notre famille" style={{ width: '100%', borderRadius: 16 }} />}
+      </Panneau>
+    </section>
   );
 }
 

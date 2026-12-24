@@ -18,7 +18,8 @@
 - **Offline-first.** Every tap is applied instantly (optimistic UI) and stored in a persistent outbox. The outbox is sent in batches when the network returns. Rejected writes are rolled back with a message.
 - **One rule engine, two runtimes.** The same TypeScript code computes late fines, the "two absences in a row" rule, the random pairing of hosts and the balances. It runs in the browser and inside Apps Script, bundled with esbuild into a single `Code.gs`.
 - **Nothing is ever deleted.** There are no deletes, only archiving or cancelling. Every change is journaled with who, when, and the values before and after. Data can be exported to Excel at any time.
-- **Tested where it matters.** 32 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures, signed sessions, input sanitising. Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
+- **A little delight.** It opens with an animation: the members gather on a turning circle and an hibiscus blooms. The sound is a djembe "ta-dum" and kora notes, synthesised live with the Web Audio API, with no audio files.
+- **Tested where it matters.** 40 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures, signed sessions, input sanitising. Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
 
 ## Architecture
 
@@ -41,7 +42,7 @@ React 19 · TypeScript · Vite · vite-plugin-pwa (Workbox) · Google Apps Scrip
 ```bash
 npm install
 npm run dev      # demo mode
-npm test         # 32 tests
+npm test         # 40 tests
 npm run serveur  # local backend (family code WAXX-2027); then: VITE_API_URL=http://localhost:8787 npm run dev
 ```
 

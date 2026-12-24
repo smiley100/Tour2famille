@@ -12,6 +12,7 @@ export interface EtatMemoire {
   proprietes: Record<string, string>;
   /** E-mails « envoyés » (tests et serveur local). */
   mails?: { a: string; sujet: string; texte: string }[];
+  photos?: { cle: string; maj: string; donnees: string; auteur: string }[];
 }
 
 export function etatVide(codeFamille = 'TEST-1234'): EtatMemoire {
@@ -65,6 +66,19 @@ export function stockageMemoire(etat: EtatMemoire, apresEcriture?: () => void): 
     cacheEcrire: (k, v, sec) => void cache.set(k, { v, fin: Date.now() + sec * 1000 }),
     cacheEffacer: (k) => void cache.delete(k),
     hasard: () => randomBytes(16).toString('hex'),
+    lirePhotos() {
+      const res: Record<string, string> = {};
+      for (const p of etat.photos ?? []) if (!res[p.cle] || p.maj > res[p.cle]) res[p.cle] = p.maj;
+      return res;
+    },
+    lirePhoto(cle) {
+      const l = (etat.photos ?? []).filter((p) => p.cle === cle);
+      return l.length ? l.reduce((a, b) => (b.maj >= a.maj ? b : a)).donnees : null;
+    },
+    ecrirePhoto(cle, donnees, maj, auteur) {
+      (etat.photos ??= []).push({ cle, maj, donnees, auteur });
+      apresEcriture?.();
+    },
     envoyerMail(a, sujet, texte) {
       (etat.mails ??= []).push({ a, sujet, texte });
       if (process.env.TDF_LOG_MAILS) console.log(`📧 à ${a} : ${sujet}`);
