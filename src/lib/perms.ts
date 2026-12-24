@@ -73,9 +73,20 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
 /** Qui peut changer quelle photo. */
 export function peutChangerPhoto(c: Compte | null, cle: string): string | null {
   if (!c) return 'Connecte-toi au bureau pour changer la photo.';
+  if (cle.startsWith('membre:')) {
+    return c.est_admin ? null : 'Seule l’administratrice valide les photos des membres.';
+  }
   if (cle === 'famille') {
     if (c.est_admin || (c.poste_valide && (c.poste === 'communication' || c.poste === 'presidence'))) return null;
     return 'Seules la communication, la présidence et l’administratrice changent la photo de famille.';
   }
   return 'Photo inconnue.';
+}
+
+/** Une photo proposée par un membre attend la validation de l'administratrice (dates des dernières versions). */
+export function photoEnAttente(meta: Record<string, string>, membreId: string): boolean {
+  const p = meta['proposition:' + membreId];
+  if (!p) return false;
+  const fait = [meta['membre:' + membreId], meta['refus:' + membreId]].filter(Boolean).sort().at(-1) ?? '';
+  return p > fait;
 }

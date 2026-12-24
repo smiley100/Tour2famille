@@ -6,10 +6,10 @@ import { TirageSheet } from './Tirage';
 import { QuiEsTuSheet } from './Bienvenue';
 import { binome, useApp } from '../data/hooks';
 import { mutate } from '../data/store';
-import { envoyerPhoto, usePhoto } from '../data/photos';
+import { envoyerPhoto, useMetaPhotos, usePhoto } from '../data/photos';
 import { toast } from '../data/toast';
 import { reduireImage } from '../lib/image';
-import { peutChangerPhoto } from '../lib/perms';
+import { peutChangerPhoto, photoEnAttente } from '../lib/perms';
 import { aller } from '../lib/nav';
 import { compteARebours, dateAbregee, dateCourte, dateHeure, dateTitre, fcfa, heure, prenom, uuid } from '../lib/format';
 import {
@@ -64,6 +64,7 @@ export function Accueil() {
       <div className="contenu remonte">
         <PhotoFamille />
         <MaSituation />
+        {droits.admin && <RappelPhotos />}
 
         {/* 1. Prochain tour */}
         <ProchainTour tour={prochain} onTirage={() => setTirageOuvert(true)} />
@@ -205,6 +206,21 @@ export function Accueil() {
       <AnnonceSheet ouvert={annonceOuverte} onFermer={() => setAnnonceOuverte(false)} />
       <TirageSheet ouvert={tirageOuvert} onFermer={() => setTirageOuvert(false)} />
     </>
+  );
+}
+
+function RappelPhotos() {
+  const { data } = useApp();
+  const meta = useMetaPhotos();
+  const n = data.membres.filter((m) => photoEnAttente(meta, m.id)).length;
+  if (!n) return null;
+  return (
+    <button className="banniere doit" style={{ width: '100%', textAlign: 'left', font: 'inherit' }} onClick={() => aller('famille')}>
+      <span className="gros">📷</span>
+      <div>
+        <b>{n === 1 ? '1 photo de profil' : `${n} photos de profil`}</b> à valider · onglet Famille
+      </div>
+    </button>
   );
 }
 

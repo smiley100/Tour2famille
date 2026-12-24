@@ -243,6 +243,25 @@ export function createDemoBackend(): Backend {
       if (p[cle]) return p[cle].donnees;
       return cle === 'famille' ? import.meta.env.BASE_URL + 'demo-famille.svg' : null;
     },
+    async proposerPhoto(membreId, donnees) {
+      const p = JSON.parse(localStorage.getItem(PHOTOS_KEY) || '{}');
+      p['proposition:' + membreId] = { maj: new Date().toISOString(), donnees };
+      try {
+        localStorage.setItem(PHOTOS_KEY, JSON.stringify(p));
+      } catch {
+        throw new BackendError('Photo trop lourde pour la démonstration.', true);
+      }
+    },
+    async deciderPhoto(membreId, accepter) {
+      const me = load().comptes.find((c) => c.id === currentPersona().id) ?? null;
+      const refus = peutChangerPhoto(me, 'membre:' + membreId);
+      if (refus) throw new BackendError(refus, true);
+      const p = JSON.parse(localStorage.getItem(PHOTOS_KEY) || '{}');
+      const maj = new Date(Date.now() + 1).toISOString();
+      if (accepter) p['membre:' + membreId] = { maj, donnees: p['proposition:' + membreId]?.donnees };
+      else p['refus:' + membreId] = { maj, donnees: '-' };
+      localStorage.setItem(PHOTOS_KEY, JSON.stringify(p));
+    },
     async envoyerPhoto(cle, donnees) {
       const me = load().comptes.find((c) => c.id === currentPersona().id) ?? null;
       const refus = peutChangerPhoto(me, cle);

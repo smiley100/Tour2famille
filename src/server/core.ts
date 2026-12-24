@@ -5,7 +5,7 @@
  */
 import { applyOp } from '../data/apply';
 import { uuid } from '../lib/base';
-import { peutChangerPhoto, peutEcrire } from '../lib/perms';
+import { peutChangerPhoto, peutEcrire, photoEnAttente } from '../lib/perms';
 import { POSTES, TABLE_KEYS, type Compte, type Data, type JournalEntry, type Poste, type TableName } from '../lib/types';
 import { cleDe, nettoyerOp } from './schema';
 
@@ -176,6 +176,14 @@ export function traiter(req: unknown, st: Stockage): Reponse {
         return { ok: true, version: st.version(), data: st.lire(), photos: st.lirePhotos() };
       case 'photo':
         return { ok: true, donnees: typeof r.cle === 'string' ? st.lirePhoto(r.cle) : null };
+      case 'photos': {
+        const cles = Array.isArray(r.cles) ? r.cles.filter((c): c is string => typeof c === 'string').slice(0, 40) : [];
+        return { ok: true, photos: Object.fromEntries(cles.map((c) => [c, st.lirePhoto(c)])) };
+      }
+      case 'photo_proposer':
+        return st.verrou(() => proposerPhoto(st, r));
+      case 'photo_decider':
+        return st.verrou(() => deciderPhoto(st, r));
       case 'photo_envoyer':
         return st.verrou(() => envoyerPhoto(st, r));
       case 'journal':
@@ -391,6 +399,59 @@ function changerPin(st: Stockage, r: Row): Reponse {
 
 export const PHOTO_MAX = 600000; // caractères (environ 450 Ko d'image)
 const PHOTO_FORMAT = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+
+export const PORTRAIT_MAX = 150000;
+
+/** Une date strictement après les versions déjà enregistrées (deux envois dans la même milliseconde restent dans l'ordre). */
+function horodater(st: Stockage, cles: string[]): string {
+  const meta = st.lirePhotos();
+  const der = cles.map((c) => meta[c]).filter(Boolean).sort().at(-1);
+  const t = st.maintenant();
+  return der && t <= der ? new Date(Date.parse(der) + 1).toISOString() : t;
+}
+
+/** Un membre (sans compte) propose sa photo ; elle n'apparaît qu'après la validation de l'administratrice. */
+function proposerPhoto(st: Stockage, r: Row): Reponse {
+  const data = st.lire();
+  const membre = data.membres.find((m) => m.id === r.membre_id && m.active);
+  if (!membre) return err('donnees', 'Choisis d’abord ton nom.');
+  const donnees = String(r.donnees ?? '');
+  if (donnees.length > PORTRAIT_MAX) return err('donnees', 'La photo est trop lourde.');
+  if (!PHOTO_FORMAT.test(donnees)) return err('donnees', 'Ce fichier n’est pas une photo.');
+  const cle = 'proposition:' + membre.id;
+  if (st.echecs(cle) >= MAX_ECHECS) return err('bloque', 'Trop d’envois. Attends 15 minutes.');
+  st.noterEchec(cle);
+  const maj = horodater(st, [cle, 'membre:' + membre.id, 'refus:' + membre.id]);
+  st.ecrirePhoto(cle, donnees, maj, membre.nom);
+  st.journaliser([{ created_at: maj, auteur_id: null, auteur_nom: membre.nom, action: 'photo proposée', table_nom: 'photos', ligne_id: membre.id, ancienne: null, nouvelle: null }]);
+  st.nouvelleVersion();
+  return { ok: true, maj };
+}
+
+function deciderPhoto(st: Stockage, r: Row): Reponse {
+  const id = lireJeton(st, r.jeton);
+  if (!id) return err('session', 'Reconnecte-toi au bureau (onglet Famille).');
+  const data = st.lire();
+  const compte = data.comptes.find((c) => c.id === id) ?? null;
+  const membreId = String(r.membre_id ?? '');
+  const refus = peutChangerPhoto(compte, 'membre:' + membreId);
+  if (refus) return err('droits', refus);
+  if (!photoEnAttente(st.lirePhotos(), membreId)) return err('donnees', 'Aucune photo en attente pour ce membre.');
+  const maj = horodater(st, ['proposition:' + membreId, 'membre:' + membreId, 'refus:' + membreId]);
+  const nom = nomAuteur(data, compte);
+  if (r.accepter === true) {
+    const donnees = st.lirePhoto('proposition:' + membreId);
+    if (!donnees) return err('donnees', 'Photo introuvable.');
+    st.ecrirePhoto('membre:' + membreId, donnees, maj, nom);
+  } else {
+    st.ecrirePhoto('refus:' + membreId, '-', maj, nom);
+  }
+  st.journaliser([
+    { created_at: maj, auteur_id: id, auteur_nom: nom, action: r.accepter === true ? 'photo validée' : 'photo refusée', table_nom: 'photos', ligne_id: membreId, ancienne: null, nouvelle: null },
+  ]);
+  st.nouvelleVersion();
+  return { ok: true };
+}
 
 function envoyerPhoto(st: Stockage, r: Row): Reponse {
   const id = lireJeton(st, r.jeton);

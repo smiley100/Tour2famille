@@ -1,3 +1,4 @@
+import { useMetaPhotos, usePhoto } from '../data/photos';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { initiales } from '../lib/format';
@@ -6,13 +7,15 @@ import { dismiss, onToasts, type Toast } from '../data/toast';
 
 export function Avatar({ membre, nom, couleur, taille = 44 }: { membre?: Membre | null; nom?: string; couleur?: string; taille?: number }) {
   const n = membre?.nom ?? nom ?? '?';
+  const meta = useMetaPhotos();
+  const photo = usePhoto(membre && meta['membre:' + membre.id] ? 'membre:' + membre.id : null);
   return (
     <span
       className="avatar"
       aria-hidden
       style={{ width: taille, height: taille, background: membre?.couleur ?? couleur ?? '#F9C6D3', fontSize: taille * 0.38 }}
     >
-      {initiales(n)}
+      {photo ? <img src={photo} alt="" className="avatar-photo" /> : initiales(n)}
     </span>
   );
 }

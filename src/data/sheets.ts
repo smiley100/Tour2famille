@@ -154,6 +154,17 @@ export function createSheetsBackend(): Backend {
       const r = await appel({ action: 'photo', cle }, 45000);
       return (r.donnees as string | null) ?? null;
     },
+    async photosLot(cles) {
+      const r = await appel({ action: 'photos', cles }, 45000);
+      return r.photos as Record<string, string | null>;
+    },
+    async proposerPhoto(membreId, donnees) {
+      await appel({ action: 'photo_proposer', membre_id: membreId, donnees }, 60000);
+    },
+    async deciderPhoto(membreId, accepter) {
+      if (!session.jeton()) throw new ErreurServeur('Connecte-toi au bureau (onglet Famille).', 'session', true);
+      await appel({ action: 'photo_decider', jeton: session.jeton(), membre_id: membreId, accepter }, 45000);
+    },
     async envoyerPhoto(cle, donnees) {
       if (!session.jeton()) throw new ErreurServeur('Connecte-toi au bureau (onglet Famille) pour changer la photo.', 'session', true);
       await appel({ action: 'photo_envoyer', jeton: session.jeton(), cle, donnees }, 60000);

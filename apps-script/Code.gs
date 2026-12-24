@@ -333,11 +333,21 @@ var TDF = (() => {
   }
   function peutChangerPhoto(c, cle) {
     if (!c) return "Connecte-toi au bureau pour changer la photo.";
+    if (cle.startsWith("membre:")) {
+      return c.est_admin ? null : "Seule l’administratrice valide les photos des membres.";
+    }
     if (cle === "famille") {
       if (c.est_admin || c.poste_valide && (c.poste === "communication" || c.poste === "presidence")) return null;
       return "Seules la communication, la présidence et l’administratrice changent la photo de famille.";
     }
     return "Photo inconnue.";
+  }
+  function photoEnAttente(meta, membreId) {
+    var _a;
+    const p = meta["proposition:" + membreId];
+    if (!p) return false;
+    const fait = (_a = [meta["membre:" + membreId], meta["refus:" + membreId]].filter(Boolean).sort().at(-1)) != null ? _a : "";
+    return p > fait;
   }
 
   // src/server/schema.ts
@@ -626,6 +636,14 @@ var TDF = (() => {
           return { ok: true, version: st.version(), data: st.lire(), photos: st.lirePhotos() };
         case "photo":
           return { ok: true, donnees: typeof r.cle === "string" ? st.lirePhoto(r.cle) : null };
+        case "photos": {
+          const cles = Array.isArray(r.cles) ? r.cles.filter((c) => typeof c === "string").slice(0, 40) : [];
+          return { ok: true, photos: Object.fromEntries(cles.map((c) => [c, st.lirePhoto(c)])) };
+        }
+        case "photo_proposer":
+          return st.verrou(() => proposerPhoto(st, r));
+        case "photo_decider":
+          return st.verrou(() => deciderPhoto(st, r));
         case "photo_envoyer":
           return st.verrou(() => envoyerPhoto(st, r));
         case "journal":
@@ -832,6 +850,55 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
   }
   var PHOTO_MAX = 6e5;
   var PHOTO_FORMAT = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+  var PORTRAIT_MAX = 15e4;
+  function horodater(st, cles) {
+    const meta = st.lirePhotos();
+    const der = cles.map((c) => meta[c]).filter(Boolean).sort().at(-1);
+    const t = st.maintenant();
+    return der && t <= der ? new Date(Date.parse(der) + 1).toISOString() : t;
+  }
+  function proposerPhoto(st, r) {
+    var _a;
+    const data = st.lire();
+    const membre = data.membres.find((m) => m.id === r.membre_id && m.active);
+    if (!membre) return err("donnees", "Choisis d’abord ton nom.");
+    const donnees = String((_a = r.donnees) != null ? _a : "");
+    if (donnees.length > PORTRAIT_MAX) return err("donnees", "La photo est trop lourde.");
+    if (!PHOTO_FORMAT.test(donnees)) return err("donnees", "Ce fichier n’est pas une photo.");
+    const cle = "proposition:" + membre.id;
+    if (st.echecs(cle) >= MAX_ECHECS) return err("bloque", "Trop d’envois. Attends 15 minutes.");
+    st.noterEchec(cle);
+    const maj = horodater(st, [cle, "membre:" + membre.id, "refus:" + membre.id]);
+    st.ecrirePhoto(cle, donnees, maj, membre.nom);
+    st.journaliser([{ created_at: maj, auteur_id: null, auteur_nom: membre.nom, action: "photo proposée", table_nom: "photos", ligne_id: membre.id, ancienne: null, nouvelle: null }]);
+    st.nouvelleVersion();
+    return { ok: true, maj };
+  }
+  function deciderPhoto(st, r) {
+    var _a, _b;
+    const id = lireJeton(st, r.jeton);
+    if (!id) return err("session", "Reconnecte-toi au bureau (onglet Famille).");
+    const data = st.lire();
+    const compte = (_a = data.comptes.find((c) => c.id === id)) != null ? _a : null;
+    const membreId = String((_b = r.membre_id) != null ? _b : "");
+    const refus = peutChangerPhoto(compte, "membre:" + membreId);
+    if (refus) return err("droits", refus);
+    if (!photoEnAttente(st.lirePhotos(), membreId)) return err("donnees", "Aucune photo en attente pour ce membre.");
+    const maj = horodater(st, ["proposition:" + membreId, "membre:" + membreId, "refus:" + membreId]);
+    const nom = nomAuteur(data, compte);
+    if (r.accepter === true) {
+      const donnees = st.lirePhoto("proposition:" + membreId);
+      if (!donnees) return err("donnees", "Photo introuvable.");
+      st.ecrirePhoto("membre:" + membreId, donnees, maj, nom);
+    } else {
+      st.ecrirePhoto("refus:" + membreId, "-", maj, nom);
+    }
+    st.journaliser([
+      { created_at: maj, auteur_id: id, auteur_nom: nom, action: r.accepter === true ? "photo validée" : "photo refusée", table_nom: "photos", ligne_id: membreId, ancienne: null, nouvelle: null }
+    ]);
+    st.nouvelleVersion();
+    return { ok: true };
+  }
   function envoyerPhoto(st, r) {
     var _a, _b, _c;
     const id = lireJeton(st, r.jeton);
@@ -919,6 +986,8 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
   var positions = /* @__PURE__ */ new Map();
   function stockageSheets() {
     const cache = CacheService.getScriptCache();
+    let cachePhotos = null;
+    const lignesPhotos = () => cachePhotos != null ? cachePhotos : cachePhotos = lignes(feuillePhotos(), 4);
     return {
       lire() {
         const data = { ...EMPTY_DATA };
@@ -1054,7 +1123,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
       envoyerMail: (a, sujet, texte) => MailApp.sendEmail(a, sujet, texte, { name: "Tour de famille" }),
       lirePhotos() {
         const res = {};
-        for (const [cle, maj] of lignes(feuillePhotos(), 2)) {
+        for (const [cle, maj] of lignesPhotos()) {
           const k = String(cle);
           const m = maj instanceof Date ? maj.toISOString() : String(maj);
           if (k && (!res[k] || m > res[k])) res[k] = m;
@@ -1063,7 +1132,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
       },
       lirePhoto(cle) {
         const f = feuillePhotos();
-        const rows = lignes(f, 4);
+        const rows = lignesPhotos();
         const maj = this.lirePhotos()[cle];
         if (!maj) return null;
         const debut = rows.findIndex((r) => String(r[0]) === cle && (r[1] instanceof Date ? r[1].toISOString() : String(r[1])) === maj && Number(r[2]) === 0);
@@ -1077,6 +1146,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
         const n = Math.ceil(donnees.length / TAILLE_MORCEAU);
         const vals = Array.from({ length: n }, (_, i) => ["'" + cle, "'" + maj, i, n, "'" + donnees.slice(i * TAILLE_MORCEAU, (i + 1) * TAILLE_MORCEAU), versCellule(auteur, "s")]);
         f.getRange(f.getLastRow() + 1, 1, n, PHOTOS_COLS.length).setValues(vals);
+        cachePhotos = null;
       }
     };
   }

@@ -56,6 +56,9 @@ const positions = new Map<TableName, Map<string, number>>();
 
 function stockageSheets(): Stockage {
   const cache = CacheService.getScriptCache();
+  // Les colonnes « clé, date, partie, total » de la feuille photos, lues une fois par demande
+  let cachePhotos: unknown[][] | null = null;
+  const lignesPhotos = () => (cachePhotos ??= lignes(feuillePhotos(), 4));
   return {
     lire(): Data {
       const data = { ...EMPTY_DATA } as Record<string, unknown>;
@@ -190,7 +193,7 @@ function stockageSheets(): Stockage {
     envoyerMail: (a, sujet, texte) => MailApp.sendEmail(a, sujet, texte, { name: 'Tour de famille' }),
     lirePhotos() {
       const res: Record<string, string> = {};
-      for (const [cle, maj] of lignes(feuillePhotos(), 2)) {
+      for (const [cle, maj] of lignesPhotos()) {
         const k = String(cle);
         const m = maj instanceof Date ? maj.toISOString() : String(maj);
         if (k && (!res[k] || m > res[k])) res[k] = m;
@@ -199,7 +202,7 @@ function stockageSheets(): Stockage {
     },
     lirePhoto(cle) {
       const f = feuillePhotos();
-      const rows = lignes(f, 4);
+      const rows = lignesPhotos();
       const maj = this.lirePhotos()[cle];
       if (!maj) return null;
       // Les morceaux d'une même version ont été écrits ensemble, à la suite
@@ -214,6 +217,7 @@ function stockageSheets(): Stockage {
       const n = Math.ceil(donnees.length / TAILLE_MORCEAU);
       const vals = Array.from({ length: n }, (_, i) => ["'" + cle, "'" + maj, i, n, "'" + donnees.slice(i * TAILLE_MORCEAU, (i + 1) * TAILLE_MORCEAU), versCellule(auteur, 's')]);
       f.getRange(f.getLastRow() + 1, 1, n, PHOTOS_COLS.length).setValues(vals);
+      cachePhotos = null;
     },
   };
 }

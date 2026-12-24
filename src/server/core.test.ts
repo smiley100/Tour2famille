@@ -267,3 +267,41 @@ describe('photo de famille', () => {
     expect(etat.journal.filter((j) => j.action === 'photo changée')).toHaveLength(2);
   });
 });
+
+describe('photos de profil proposées par les membres', () => {
+  const img = (c: string) => 'data:image/jpeg;base64,' + c.repeat(50);
+  it('un membre propose sans compte, seule l’administratrice valide ou refuse', () => {
+    const { appel, etat } = serveur();
+    preparer(etat);
+    const admin = inscrire(appel, '771111111', null);
+    const pres = inscrire(appel, '772222222', 'presidence');
+    appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptes', key: { id: pres.compteId }, patch: { poste: 'presidence', poste_valide: true } }] });
+
+    expect(appel({ action: 'photo_proposer', membre_id: 'inconnu', donnees: img('A') }).ok).toBe(false);
+    expect(appel({ action: 'photo_proposer', membre_id: 'm2', donnees: 'pas une image' }).ok).toBe(false);
+    expect(appel({ action: 'photo_proposer', membre_id: 'm2', donnees: img('A') }).ok).toBe(true);
+    const meta = () => appel({ action: 'charger' }).photos as Record<string, string>;
+    expect(meta()).toHaveProperty('proposition:m2');
+    expect(meta()).not.toHaveProperty('membre:m2'); // pas encore visible
+
+    expect(appel({ action: 'photo_decider', jeton: pres.jeton, membre_id: 'm2', accepter: true })).toMatchObject({ ok: false, erreur: 'droits' });
+    expect(appel({ action: 'photo_decider', membre_id: 'm2', accepter: true })).toMatchObject({ ok: false, erreur: 'session' });
+    expect(appel({ action: 'photo_decider', jeton: admin.jeton, membre_id: 'm2', accepter: true }).ok).toBe(true);
+    expect(appel({ action: 'photos', cles: ['membre:m2', 'membre:m1'] }).photos).toEqual({ 'membre:m2': img('A'), 'membre:m1': null });
+    // plus rien en attente : une 2e décision est refusée
+    expect(appel({ action: 'photo_decider', jeton: admin.jeton, membre_id: 'm2', accepter: true }).ok).toBe(false);
+
+    // nouvelle proposition refusée : l'ancienne photo validée reste
+    appel({ action: 'photo_proposer', membre_id: 'm2', donnees: img('B') });
+    expect(appel({ action: 'photo_decider', jeton: admin.jeton, membre_id: 'm2', accepter: false }).ok).toBe(true);
+    expect(appel({ action: 'photo', cle: 'membre:m2' }).donnees).toBe(img('A'));
+    expect(etat.journal.map((j) => j.action).filter((a) => a.startsWith('photo'))).toEqual(['photo proposée', 'photo validée', 'photo proposée', 'photo refusée']);
+  });
+
+  it('limite les envois répétés', () => {
+    const { appel, etat } = serveur();
+    preparer(etat);
+    for (let i = 0; i < 5; i++) appel({ action: 'photo_proposer', membre_id: 'm1', donnees: img('C') });
+    expect(appel({ action: 'photo_proposer', membre_id: 'm1', donnees: img('C') })).toMatchObject({ ok: false, erreur: 'bloque' });
+  });
+});

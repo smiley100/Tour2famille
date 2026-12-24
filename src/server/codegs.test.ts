@@ -183,5 +183,11 @@ describe('apps-script/Code.gs dans une imitation de Google', () => {
     expect(f.data.length).toBe(1 + 3); // en-tête + 3 morceaux
     expect(appel({ action: 'photo', code, cle: 'famille' }).donnees).toBe(img);
     expect(Object.keys(appel({ action: 'charger', code }).photos)).toEqual(['famille']);
+    // photo de profil proposée par un membre, validée par l'administratrice
+    appel({ action: 'ecrire', code, jeton: a.jeton, ops: [{ kind: 'insert', table: 'membres', row: { id: 'm1', nom: 'Awa', active: true, date_entree: '2026-12-01' } }] });
+    const portrait = 'data:image/jpeg;base64,' + 'Zz09'.repeat(5000);
+    expect(appel({ action: 'photo_proposer', code, membre_id: 'm1', donnees: portrait }).ok).toBe(true);
+    expect(appel({ action: 'photo_decider', code, jeton: a.jeton, membre_id: 'm1', accepter: true }).ok).toBe(true);
+    expect(appel({ action: 'photos', code, cles: ['membre:m1', 'famille'] }).photos).toEqual({ 'membre:m1': portrait, famille: img });
   });
 });

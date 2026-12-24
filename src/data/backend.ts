@@ -23,4 +23,10 @@ export interface Backend {
   /** L'image (adresse « data: » ou lien) de la dernière version. */
   photo?(cle: string): Promise<string | null>;
   envoyerPhoto?(cle: string, donnees: string): Promise<void>;
+  /** Plusieurs photos d'un coup (les photos de profil). */
+  photosLot?(cles: string[]): Promise<Record<string, string | null>>;
+  /** Un membre, sans compte, propose sa photo de profil. */
+  proposerPhoto?(membreId: string, donnees: string): Promise<void>;
+  /** L'administratrice accepte ou refuse la photo proposée. */
+  deciderPhoto?(membreId: string, accepter: boolean): Promise<void>;
 }

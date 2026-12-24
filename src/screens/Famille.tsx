@@ -1,4 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { deciderPhoto, proposerPhoto, useMetaPhotos, usePhoto } from '../data/photos';
+import { portraitCarre } from '../lib/image';
+import { photoEnAttente } from '../lib/perms';
+import { prenom } from '../lib/format';
 import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
@@ -28,6 +32,7 @@ export function Famille() {
       <div className="contenu remonte">
         <MonCompte />
 
+        {droits.admin && <PhotosAValider />}
         {droits.admin && <Validations />}
 
         <Bloc icone="👑" titre="Le bureau">
@@ -156,6 +161,7 @@ function MonCompte() {
             {moi ? 'Ce n’est pas moi' : 'Choisir mon nom'}
           </button>
         )}
+        {moi && <MaPhoto membreId={moi.id} />}
         {!demo && !me && (
           <button className="btn btn-secondaire btn-petit" onClick={() => setBureau(true)}>
             👑 Je fais partie du bureau
@@ -208,6 +214,85 @@ function MonCompte() {
       {data.membres.length === 0 && !me && <p className="texte-doux petit">La liste de la famille est vide : le secrétariat doit d'abord saisir les noms.</p>}
       <ReglageOuverture />
     </section>
+  );
+}
+
+/** Un membre propose sa photo de profil ; l'administratrice la valide avant qu'elle apparaisse. */
+function MaPhoto({ membreId }: { membreId: string }) {
+  const meta = useMetaPhotos();
+  const champ = useRef<HTMLInputElement>(null);
+  const [envoi, setEnvoi] = useState(false);
+  const attente = photoEnAttente(meta, membreId);
+  const choisir = async (f: File | undefined) => {
+    if (!f) return;
+    setEnvoi(true);
+    try {
+      await proposerPhoto(membreId, await portraitCarre(f));
+      toast('Photo envoyée 💛 Elle apparaîtra dès que l’administratrice l’aura validée.');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setEnvoi(false);
+      if (champ.current) champ.current.value = '';
+    }
+  };
+  return (
+    <>
+      <button className="btn btn-secondaire btn-petit" disabled={envoi} onClick={() => champ.current?.click()}>
+        {envoi ? 'Envoi…' : meta['membre:' + membreId] ? '📷 Changer ma photo' : '📷 Ajouter ma photo'}
+      </button>
+      {attente && <Pastille ton="peche">Photo en attente de validation</Pastille>}
+      <input ref={champ} type="file" accept="image/*" hidden onChange={(e) => void choisir(e.target.files?.[0])} />
+    </>
+  );
+}
+
+function PhotoProposee({ membre }: { membre: Membre }) {
+  const src = usePhoto('proposition:' + membre.id);
+  const [attente, setAttente] = useState(false);
+  const decider = async (accepter: boolean) => {
+    setAttente(true);
+    try {
+      await deciderPhoto(membre.id, accepter);
+      toast(accepter ? `Photo de ${prenom(membre.nom)} validée 📷` : 'Photo refusée', accepter ? 'success' : 'info');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setAttente(false);
+    }
+  };
+  return (
+    <div className="ligne" style={{ alignItems: 'center' }}>
+      {src ? <img src={src} alt="" className="photo-proposee" /> : <Avatar membre={membre} taille={64} />}
+      <div className="corps">
+        <div className="nom">{membre.nom}</div>
+        <div className="rangee" style={{ marginTop: 6 }}>
+          <button className="btn btn-vert btn-petit" disabled={attente || !src} onClick={() => void decider(true)}>
+            Valider
+          </button>
+          <button className="btn btn-rouge btn-petit" disabled={attente} onClick={() => void decider(false)}>
+            Refuser
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PhotosAValider() {
+  const { data } = useApp();
+  const meta = useMetaPhotos();
+  const liste = data.membres.filter((m) => photoEnAttente(meta, m.id));
+  if (liste.length === 0) return null;
+  return (
+    <Bloc icone="📷" titre={`Photos de profil à valider (${liste.length})`} ton="corail" id="photos-a-valider">
+      <p className="texte-doux petit">Vérifie que c'est bien la bonne personne : la photo apparaîtra partout dans l'application.</p>
+      <div className="liste">
+        {liste.map((m) => (
+          <PhotoProposee key={m.id} membre={m} />
+        ))}
+      </div>
+    </Bloc>
   );
 }
 
