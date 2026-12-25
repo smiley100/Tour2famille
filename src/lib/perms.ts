@@ -82,6 +82,9 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
 export function conflitInteret(data: Data, c: Compte | null, op: Op): string | null {
   const place = placeOccupee(data, op);
   if (place) return place;
+  // un nom de la famille n'est relié qu'à un seul compte du bureau (vrai aussi pour l'administratrice)
+  if (op.kind === 'update' && op.table === 'comptes' && op.patch.membre_id && data.comptes.some((x) => x.id !== op.key.id && x.membre_id === op.patch.membre_id))
+    return 'Ce nom est déjà relié à un autre compte du bureau.';
   if (!c || c.est_admin || op.kind === 'rpc') return null;
   const moi = c.membre_id;
   const ligne = (table: 'amendes' | 'demandes', id: unknown) => (data[table] as { id: string; membre_id: string }[]).find((x) => x.id === id);
@@ -100,8 +103,9 @@ export function conflitInteret(data: Data, c: Compte | null, op: Op): string | n
     if (actuel && (actuel.poste_demande || actuel.poste_valide) && op.patch.poste_demande !== actuel.poste_demande)
       return 'Tu as déjà demandé ton poste : seule l’administratrice peut le changer.';
   }
-  if (op.table === 'comptes' && op.kind === 'update' && op.patch.membre_id) {
-    if (data.comptes.some((x) => x.id !== c.id && x.membre_id === op.patch.membre_id)) return 'Ce nom est déjà rattaché à un autre compte du bureau.';
+  if (op.table === 'comptes' && op.kind === 'update' && 'membre_id' in op.patch) {
+    const actuel = data.comptes.find((x) => x.id === op.key.id);
+    if (actuel?.membre_id && op.patch.membre_id !== actuel.membre_id) return 'Ton compte est déjà relié à ton nom : seule l’administratrice peut le changer.';
   }
   return null;
 }

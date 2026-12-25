@@ -142,10 +142,26 @@ function MonCompte() {
         : me.poste_demande
           ? `${POSTE_LABEL[me.poste_demande]} (en attente de validation)`
           : 'Membre du bureau (poste à choisir)';
+  // Choisir un nom alors qu'un compte du bureau est connecté : on ne déplace jamais ce compte en silence
+  const [choix, setChoix] = useState<{ id: string; cas: 'relier' | 'quitter' } | null>(null);
+  const nomDe = (id: string | null) => data.membres.find((m) => m.id === id)?.nom ?? '';
   const changerNom = (id: string) => {
-    setMoi(id);
-    if (me && me.membre_id !== id) mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { membre_id: id } }, { skipCheck: true });
     setQui(false);
+    if (!me || me.membre_id === id) return setMoi(id);
+    // compte pas encore relié : on demande si c'est bien son nom ; déjà relié à quelqu'un d'autre : c'est une autre personne qui utilise ce téléphone
+    setChoix({ id, cas: me.membre_id ? 'quitter' : 'relier' });
+  };
+  const confirmerNom = () => {
+    if (!choix || !me) return;
+    if (choix.cas === 'relier') {
+      if (mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { membre_id: choix.id } }, { message: 'Ton compte est relié à ton nom 💛' })) setMoi(choix.id);
+    } else {
+      session.deconnecter();
+      setCompteId(null);
+      setMoi(choix.id);
+      toast(`Bienvenue ${prenom(nomDe(choix.id))} 💛 Le compte du bureau est déconnecté de ce téléphone.`, 'info');
+    }
+    setChoix(null);
   };
   return (
     <section className="carte">
@@ -205,6 +221,28 @@ function MonCompte() {
         {demo && <p className="texte-doux petit">En démonstration, changez de rôle avec le bandeau orange en haut.</p>}
       </div>
       <QuiEsTuSheet ouvert={qui} onFermer={() => setQui(false)} onChoisi={changerNom} />
+      <Panneau ouvert={!!choix} onFermer={() => setChoix(null)} titre={choix?.cas === 'relier' ? 'C’est bien toi ?' : 'Une autre personne ?'}>
+        {choix && me && (
+          <div className="liste">
+            {choix.cas === 'relier' ? (
+              <p>
+                Ton compte du bureau (<b>{statut}</b>) sera relié à <b>{nomDe(choix.id)}</b> dans la liste de la famille. Choisis ton propre nom seulement.
+              </p>
+            ) : (
+              <p>
+                Ce téléphone est connecté au bureau en tant que <b>{nomDe(me.membre_id)}</b> ({statut}). Pour continuer en tant que <b>{nomDe(choix.id)}</b>, on déconnecte
+                le compte du bureau de ce téléphone. Rien n'est changé dans les comptes.
+              </p>
+            )}
+            <button className="btn btn-primaire btn-large" onClick={confirmerNom}>
+              {choix.cas === 'relier' ? `Oui, c'est moi : ${prenom(nomDe(choix.id))}` : 'Oui, déconnecter le bureau'}
+            </button>
+            <button className="btn btn-fantome" onClick={() => setChoix(null)}>
+              Annuler
+            </button>
+          </div>
+        )}
+      </Panneau>
       {!demo && <BureauSheet ouvert={bureau} onFermer={() => setBureau(false)} />}
       {me && (
         <Panneau ouvert={poste} onFermer={() => setPoste(false)} titre="Mon poste au bureau">

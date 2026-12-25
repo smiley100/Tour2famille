@@ -471,3 +471,20 @@ describe('le bureau : deux places par poste, journal réservé', () => {
     expect(etat.data.comptes.find((x) => x.id === c.compteId)?.poste_valide).toBe(false);
   });
 });
+
+describe('relier un compte du bureau à son nom', () => {
+  it('une seule fois ; ensuite seule l’administratrice change le nom relié, et jamais vers un nom déjà pris', () => {
+    const { appel, etat } = serveur();
+    preparer(etat);
+    const admin = inscrire(appel, '771111111', null);
+    const sec = inscrire(appel, '772222222', 'secretariat');
+    const relier = (j: string, id: string, m: string) => appel({ action: 'ecrire', jeton: j, ops: [{ kind: 'update', table: 'comptes', key: { id }, patch: { membre_id: m } }] }).resultats[0];
+    expect(relier(admin.jeton, admin.compteId, 'm1')).toBeNull();
+    expect(relier(sec.jeton, sec.compteId, 'm1')).toMatch(/déjà relié/); // le nom de l'administratrice
+    expect(relier(sec.jeton, sec.compteId, 'm2')).toBeNull();
+    expect(relier(sec.jeton, sec.compteId, 'm3')).toMatch(/seule l’administratrice/);
+    expect(relier(admin.jeton, admin.compteId, 'm2')).toMatch(/déjà relié/); // même l'administratrice
+    expect(relier(admin.jeton, sec.compteId, 'm3')).toBeNull(); // correction par l'administratrice
+    expect(etat.data.comptes.find((c) => c.id === admin.compteId)?.membre_id).toBe('m1');
+  });
+});
