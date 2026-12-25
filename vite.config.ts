@@ -1,9 +1,12 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
+  // les parcours e2e/ sont lancés par Playwright (npm run e2e), pas par Vitest
+  test: { exclude: ['e2e/**', 'node_modules/**', 'dist*/**'] },
   plugins: [
     react(),
     VitePWA({
