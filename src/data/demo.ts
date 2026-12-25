@@ -68,6 +68,7 @@ function seed(): Data {
     poste_demande: demande,
     poste: admin ? null : poste,
     poste_valide: !!poste,
+    rang: poste && !admin ? 'titulaire' : null,
     est_admin: admin,
     created_at: now,
   });
@@ -79,8 +80,8 @@ function seed(): Data {
     compte('c-ambiance', 'Sokhna', 'ambiance'),
     compte('c-communication', 'Astou', 'communication'),
     compte('c-admin', 'Rokhaya', null, true),
-    compte('c-pres2', 'Aminata', 'presidence'),
-    compte('c-tres2', 'Coumba', 'tresorerie'),
+    { ...compte('c-pres2', 'Aminata', 'presidence'), rang: 'adjoint' },
+    { ...compte('c-tres2', 'Coumba', 'tresorerie'), rang: 'adjoint' },
     { ...compte('c-penda', 'Penda', null, false, 'tresorerie'), poste_valide: false },
   ];
 

@@ -190,8 +190,13 @@ export function traiter(req: unknown, st: Stockage): Reponse {
         return st.verrou(() => deciderPhoto(st, r));
       case 'photo_envoyer':
         return st.verrou(() => envoyerPhoto(st, r));
-      case 'journal':
+      case 'journal': {
+        // le journal (qui a fait quoi) n'est lu que par l'administratrice
+        const id = lireJeton(st, r.jeton);
+        if (!id) return err('session', 'Connecte-toi au bureau pour lire le journal.');
+        if (!st.lire().comptes.some((c) => c.id === id && c.est_admin)) return err('droits', "Seule l'administratrice peut lire le journal.");
         return { ok: true, journal: st.lireJournal(r.tout === true) };
+      }
       case 'connexion':
         return connexion(st, r);
       case 'inscription':
@@ -400,6 +405,7 @@ function inscription(st: Stockage, r: Row): Reponse {
     poste_demande: poste,
     poste: null,
     poste_valide: false,
+    rang: null,
     est_admin: !data.comptes.some((c) => c.est_admin), // le tout premier compte est l'administratrice
     created_at: now,
   };

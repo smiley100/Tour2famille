@@ -146,7 +146,7 @@ describe('le gardien (serveur Google Sheets)', () => {
     const v1 = appel({ action: 'version' }).version;
     appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'membres', key: { id: 'm1' }, patch: { telephone: '+221 77 000 00 00' } }] });
     expect(appel({ action: 'version' }).version).not.toBe(v1);
-    const j = appel({ action: 'journal' }).journal;
+    const j = appel({ action: 'journal', jeton: admin.jeton }).journal;
     expect(j[0]).toMatchObject({ auteur_nom: 'Rokhaya', action: 'update', table_nom: 'membres', ligne_id: 'm1' });
     expect(j[0].ancienne.telephone).toBeNull();
     expect(j[0].nouvelle.telephone).toBe('+221 77 000 00 00');
@@ -420,5 +420,37 @@ describe('dépannage depuis le classeur', () => {
     expect(appel({ action: 'connexion', telephone: '771111111', pin: '1234' }).ok).toBe(false);
     expect(appel({ action: 'connexion', telephone: '771111111', pin: '5678' }).ok).toBe(true);
     expect(etat.journal.at(-1)?.action).toBe('code secret changé');
+  });
+});
+
+describe('le bureau : deux places par poste, journal réservé', () => {
+  it("seule l'administratrice lit le journal", () => {
+    const { appel } = serveur();
+    const admin = inscrire(appel, '771111111', null);
+    const sec = inscrire(appel, '772222222', 'secretariat');
+    expect(appel({ action: 'journal' })).toMatchObject({ ok: false, erreur: 'session' });
+    expect(appel({ action: 'journal', jeton: sec.jeton })).toMatchObject({ ok: false, erreur: 'droits' });
+    expect(appel({ action: 'journal', jeton: admin.jeton }).ok).toBe(true);
+  });
+
+  it('une titulaire et une remplaçante par poste, pas trois', () => {
+    const { appel, etat } = serveur();
+    const admin = inscrire(appel, '771111111', null);
+    const a = inscrire(appel, '772222222', 'presidence');
+    const b = inscrire(appel, '773333333', 'presidence');
+    const c = inscrire(appel, '774444444', 'presidence');
+    const valider = (id: string, rang: string) =>
+      appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptes', key: { id }, patch: { poste: 'presidence', poste_valide: true, rang } }] }).resultats[0];
+    expect(valider(a.compteId, 'titulaire')).toBeNull();
+    expect(valider(b.compteId, 'adjoint')).toBeNull();
+    expect(valider(c.compteId, 'titulaire')).toMatch(/occupe déjà.*Présidente/);
+    expect(valider(c.compteId, 'adjoint')).toMatch(/Vice-présidente/);
+    expect(valider(c.compteId, 'chef')).toMatch(/non autorisée/);
+    // la vice-présidente a les mêmes droits (elle remplace la présidente absente)
+    const tour = appel({ action: 'ecrire', jeton: b.jeton, ops: [{ kind: 'insert', table: 'tours', row: { id: 't9', numero: 9, date: '2027-05-09' } }] });
+    expect(tour.resultats).toEqual([null]);
+    // personne ne se donne une place soi-même
+    expect(appel({ action: 'ecrire', jeton: c.jeton, ops: [{ kind: 'update', table: 'comptes', key: { id: c.compteId }, patch: { rang: 'adjoint' } }] }).resultats[0]).toMatch(/administratrice/);
+    expect(etat.data.comptes.find((x) => x.id === c.compteId)?.poste_valide).toBe(false);
   });
 });

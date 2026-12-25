@@ -199,7 +199,7 @@ export function createSheetsBackend(): Backend {
       return () => clearInterval(id);
     },
     async loadJournal(tout = false): Promise<JournalEntry[]> {
-      const r = await appel({ action: 'journal', tout }, 45000);
+      const r = await appel({ action: 'journal', tout, jeton: session.jeton() }, 45000);
       return r.journal as JournalEntry[];
     },
   };

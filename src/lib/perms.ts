@@ -1,4 +1,4 @@
-import type { Compte, Data, Op, Poste } from './types';
+import { posteComplet, type Compte, type Data, type Op, type Poste } from './types';
 
 export interface Droits {
   admin: boolean;
@@ -56,8 +56,8 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
     case 'comptes': {
       const row = op.kind === 'update' ? { ...op.patch, id: op.key.id } : op.row;
       if (row.id !== c.id) return "Seule l'administratrice peut modifier les comptes des autres.";
-      if ('poste' in row || 'poste_valide' in row || 'est_admin' in row) {
-        if (op.kind !== 'insert' || row.poste || row.poste_valide || row.est_admin)
+      if ('poste' in row || 'poste_valide' in row || 'est_admin' in row || 'rang' in row) {
+        if (op.kind !== 'insert' || row.poste || row.poste_valide || row.est_admin || row.rang)
           return "Seule l'administratrice valide les postes du bureau.";
       }
       return null;
@@ -80,6 +80,8 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
  * `data` est l'état juste avant l'écriture.
  */
 export function conflitInteret(data: Data, c: Compte | null, op: Op): string | null {
+  const place = placeOccupee(data, op);
+  if (place) return place;
   if (!c || c.est_admin || op.kind === 'rpc') return null;
   const moi = c.membre_id;
   const ligne = (table: 'amendes' | 'demandes', id: unknown) => (data[table] as { id: string; membre_id: string }[]).find((x) => x.id === id);
@@ -97,6 +99,20 @@ export function conflitInteret(data: Data, c: Compte | null, op: Op): string | n
     if (data.comptes.some((x) => x.id !== c.id && x.membre_id === op.patch.membre_id)) return 'Ce nom est déjà rattaché à un autre compte du bureau.';
   }
   return null;
+}
+
+/** Deux places par poste : une titulaire, une remplaçante. Vrai aussi pour l'administratrice. */
+export function placeOccupee(data: Data, op: Op): string | null {
+  if (op.kind !== 'update' || op.table !== 'comptes') return null;
+  const avant = data.comptes.find((x) => x.id === op.key.id);
+  if (!avant) return null;
+  const apres = { ...avant, ...op.patch } as Compte;
+  if (!apres.poste || !apres.poste_valide) return null;
+  const rang = apres.rang ?? 'titulaire';
+  const autre = data.comptes.find((x) => x.id !== apres.id && x.poste === apres.poste && x.poste_valide && (x.rang ?? 'titulaire') === rang);
+  if (!autre) return null;
+  const nom = (autre.membre_id && data.membres.find((m) => m.id === autre.membre_id)?.nom) || autre.nom;
+  return `${nom} occupe déjà cette place (${posteComplet(apres.poste, rang)}). Retire-lui d'abord ce poste.`;
 }
 
 /** Qui peut changer quelle photo. */

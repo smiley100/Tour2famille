@@ -263,7 +263,11 @@ export function installer() {
   if (!p.getProperty('SECRET')) p.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid());
   if (!p.getProperty('CODE_FAMILLE')) p.setProperty('CODE_FAMILLE', genererCode());
   if (!p.getProperty('VERSION')) p.setProperty('VERSION', '1');
-  for (const t of TABLES) feuille(t, SCHEMA[t].map((c) => c[0]));
+  for (const t of TABLES) {
+    // en-têtes à jour après une mise à jour du script (les nouvelles colonnes sont toujours ajoutées à la fin)
+    const cols = SCHEMA[t].map((c) => c[0]);
+    feuille(t, cols).getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+  }
   const reg = feuille('reglages', SCHEMA.reglages.map((c) => c[0]));
   if (reg.getLastRow() < 2) reg.appendRow(cellulesDepuisLigne('reglages', DEFAULT_REGLAGES as unknown as Record<string, unknown>));
   const codes = feuille('codes', CODES_COLS);

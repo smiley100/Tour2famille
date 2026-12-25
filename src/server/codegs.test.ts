@@ -142,7 +142,7 @@ describe('apps-script/Code.gs dans une imitation de Google', () => {
     // connexion depuis un autre téléphone
     expect(appel({ action: 'connexion', code, telephone: '771234567', pin: '2580' }).ok).toBe(true);
     // le journal relit bien
-    const j = appel({ action: 'journal', code }).journal;
+    const j = appel({ action: 'journal', code, jeton: admin.jeton }).journal;
     expect(j.length).toBeGreaterThan(5);
     expect(j[0].auteur_nom).toBe('Rokhaya');
   });

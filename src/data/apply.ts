@@ -90,7 +90,7 @@ function defaults(table: TableName, ctx: ApplyCtx): Row {
     case 'tours':
       return { statut: 'a_venir', programme_ambiance: null, compte_rendu: null, montant_cotisation_applique: null, motif_annulation: null, created_at: ctx.now };
     case 'comptes':
-      return { poste: null, poste_valide: false, est_admin: false, created_at: ctx.now };
+      return { poste: null, poste_valide: false, rang: null, est_admin: false, created_at: ctx.now };
     default:
       return {};
   }

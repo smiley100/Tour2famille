@@ -10,6 +10,22 @@ export const POSTE_LABEL: Record<Poste, string> = {
   communication: 'Communication',
 };
 
+/** Chaque poste a deux places : la titulaire et sa remplaçante (pour la présidence : présidente et vice-présidente). */
+export type Rang = 'titulaire' | 'adjoint';
+export const RANGS: Rang[] = ['titulaire', 'adjoint'];
+
+export function rangLabel(poste: Poste, rang: Rang | null | undefined): string {
+  const r = rang ?? 'titulaire';
+  if (poste === 'presidence') return r === 'titulaire' ? 'Présidente' : 'Vice-présidente';
+  return r === 'titulaire' ? 'Titulaire' : 'Remplaçante';
+}
+
+/** « Trésorerie (remplaçante) », « Vice-présidente » */
+export function posteComplet(poste: Poste, rang: Rang | null | undefined): string {
+  if (poste === 'presidence') return rangLabel(poste, rang);
+  return `${POSTE_LABEL[poste]} (${rangLabel(poste, rang).toLowerCase()})`;
+}
+
 export const POSTE_ICON: Record<Poste, string> = {
   presidence: '👑',
   secretariat: '📝',
@@ -46,6 +62,8 @@ export interface Compte {
   poste_demande: Poste | null;
   poste: Poste | null;
   poste_valide: boolean;
+  /** Titulaire ou remplaçante du poste (vide = titulaire, pour les comptes d'avant). */
+  rang: Rang | null;
   est_admin: boolean;
   created_at: string;
 }

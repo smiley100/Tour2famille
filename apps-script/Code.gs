@@ -92,6 +92,22 @@ var TDF = (() => {
 
   // src/lib/types.ts
   var POSTES = ["presidence", "secretariat", "tresorerie", "ambiance", "communication"];
+  var POSTE_LABEL = {
+    presidence: "Présidence",
+    secretariat: "Secrétariat",
+    tresorerie: "Trésorerie",
+    ambiance: "Ambiance",
+    communication: "Communication"
+  };
+  function rangLabel(poste, rang) {
+    const r = rang != null ? rang : "titulaire";
+    if (poste === "presidence") return r === "titulaire" ? "Présidente" : "Vice-présidente";
+    return r === "titulaire" ? "Titulaire" : "Remplaçante";
+  }
+  function posteComplet(poste, rang) {
+    if (poste === "presidence") return rangLabel(poste, rang);
+    return `${POSTE_LABEL[poste]} (${rangLabel(poste, rang).toLowerCase()})`;
+  }
   var DEFAULT_REGLAGES = {
     id: 1,
     heure_debut: "13:00",
@@ -198,7 +214,7 @@ var TDF = (() => {
       case "tours":
         return { statut: "a_venir", programme_ambiance: null, compte_rendu: null, montant_cotisation_applique: null, motif_annulation: null, created_at: ctx.now };
       case "comptes":
-        return { poste: null, poste_valide: false, est_admin: false, created_at: ctx.now };
+        return { poste: null, poste_valide: false, rang: null, est_admin: false, created_at: ctx.now };
       default:
         return {};
     }
@@ -323,8 +339,8 @@ var TDF = (() => {
       case "comptes": {
         const row = op.kind === "update" ? { ...op.patch, id: op.key.id } : op.row;
         if (row.id !== c.id) return "Seule l'administratrice peut modifier les comptes des autres.";
-        if ("poste" in row || "poste_valide" in row || "est_admin" in row) {
-          if (op.kind !== "insert" || row.poste || row.poste_valide || row.est_admin)
+        if ("poste" in row || "poste_valide" in row || "est_admin" in row || "rang" in row) {
+          if (op.kind !== "insert" || row.poste || row.poste_valide || row.est_admin || row.rang)
             return "Seule l'administratrice valide les postes du bureau.";
         }
         return null;
@@ -342,6 +358,8 @@ var TDF = (() => {
   }
   function conflitInteret(data, c, op) {
     var _a, _b;
+    const place = placeOccupee(data, op);
+    if (place) return place;
     if (!c || c.est_admin || op.kind === "rpc") return null;
     const moi = c.membre_id;
     const ligne = (table, id) => data[table].find((x) => x.id === id);
@@ -359,6 +377,22 @@ var TDF = (() => {
       if (data.comptes.some((x) => x.id !== c.id && x.membre_id === op.patch.membre_id)) return "Ce nom est déjà rattaché à un autre compte du bureau.";
     }
     return null;
+  }
+  function placeOccupee(data, op) {
+    var _a, _b;
+    if (op.kind !== "update" || op.table !== "comptes") return null;
+    const avant = data.comptes.find((x) => x.id === op.key.id);
+    if (!avant) return null;
+    const apres = { ...avant, ...op.patch };
+    if (!apres.poste || !apres.poste_valide) return null;
+    const rang = (_a = apres.rang) != null ? _a : "titulaire";
+    const autre = data.comptes.find((x) => {
+      var _a2;
+      return x.id !== apres.id && x.poste === apres.poste && x.poste_valide && ((_a2 = x.rang) != null ? _a2 : "titulaire") === rang;
+    });
+    if (!autre) return null;
+    const nom = autre.membre_id && ((_b = data.membres.find((m) => m.id === autre.membre_id)) == null ? void 0 : _b.nom) || autre.nom;
+    return `${nom} occupe déjà cette place (${posteComplet(apres.poste, rang)}). Retire-lui d'abord ce poste.`;
   }
   function peutChangerPhoto(c, cle) {
     if (!c) return "Connecte-toi au bureau pour changer la photo.";
@@ -382,7 +416,7 @@ var TDF = (() => {
   // src/server/schema.ts
   var SCHEMA = {
     membres: [["id", "s"], ["nom", "s"], ["telephone", "s"], ["couleur", "s"], ["active", "b"], ["date_entree", "s"], ["date_sortie", "s"], ["created_at", "s"]],
-    comptes: [["id", "s"], ["membre_id", "s"], ["nom", "s"], ["telephone", "s"], ["email", "s"], ["poste_demande", "s"], ["poste", "s"], ["poste_valide", "b"], ["est_admin", "b"], ["created_at", "s"]],
+    comptes: [["id", "s"], ["membre_id", "s"], ["nom", "s"], ["telephone", "s"], ["email", "s"], ["poste_demande", "s"], ["poste", "s"], ["poste_valide", "b"], ["est_admin", "b"], ["created_at", "s"], ["rang", "s"]],
     tours: [
       ["id", "s"],
       ["numero", "n"],
@@ -450,6 +484,7 @@ var TDF = (() => {
     "demandes.type": ["permission", "autre"],
     "demandes.statut": ["en_attente", "acceptee", "refusee"],
     "comptes.poste": ["presidence", "secretariat", "tresorerie", "ambiance", "communication", null],
+    "comptes.rang": ["titulaire", "adjoint", null],
     "comptes.poste_demande": ["presidence", "secretariat", "tresorerie", "ambiance", "communication", null]
   };
   var SERVEUR_SEUL = ["saisie_par", "decidee_par", "date_decision"];
@@ -694,8 +729,12 @@ var TDF = (() => {
           return st.verrou(() => deciderPhoto(st, r));
         case "photo_envoyer":
           return st.verrou(() => envoyerPhoto(st, r));
-        case "journal":
+        case "journal": {
+          const id = lireJeton(st, r.jeton);
+          if (!id) return err("session", "Connecte-toi au bureau pour lire le journal.");
+          if (!st.lire().comptes.some((c) => c.id === id && c.est_admin)) return err("droits", "Seule l'administratrice peut lire le journal.");
           return { ok: true, journal: st.lireJournal(r.tout === true) };
+        }
         case "connexion":
           return connexion(st, r);
         case "inscription":
@@ -889,6 +928,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
       poste_demande: poste,
       poste: null,
       poste_valide: false,
+      rang: null,
       est_admin: !data.comptes.some((c) => c.est_admin),
       // le tout premier compte est l'administratrice
       created_at: now
@@ -1263,7 +1303,10 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     if (!p.getProperty("SECRET")) p.setProperty("SECRET", Utilities.getUuid() + Utilities.getUuid());
     if (!p.getProperty("CODE_FAMILLE")) p.setProperty("CODE_FAMILLE", genererCode());
     if (!p.getProperty("VERSION")) p.setProperty("VERSION", "1");
-    for (const t of TABLES) feuille(t, SCHEMA[t].map((c) => c[0]));
+    for (const t of TABLES) {
+      const cols = SCHEMA[t].map((c) => c[0]);
+      feuille(t, cols).getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight("bold");
+    }
     const reg = feuille("reglages", SCHEMA.reglages.map((c) => c[0]));
     if (reg.getLastRow() < 2) reg.appendRow(cellulesDepuisLigne("reglages", DEFAULT_REGLAGES));
     const codes = feuille("codes", CODES_COLS);

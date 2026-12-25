@@ -9,7 +9,7 @@ export type TypeCol = 's' | 'n' | 'b' | 'j';
 
 export const SCHEMA: Record<TableName, [string, TypeCol][]> = {
   membres: [['id', 's'], ['nom', 's'], ['telephone', 's'], ['couleur', 's'], ['active', 'b'], ['date_entree', 's'], ['date_sortie', 's'], ['created_at', 's']],
-  comptes: [['id', 's'], ['membre_id', 's'], ['nom', 's'], ['telephone', 's'], ['email', 's'], ['poste_demande', 's'], ['poste', 's'], ['poste_valide', 'b'], ['est_admin', 'b'], ['created_at', 's']],
+  comptes: [['id', 's'], ['membre_id', 's'], ['nom', 's'], ['telephone', 's'], ['email', 's'], ['poste_demande', 's'], ['poste', 's'], ['poste_valide', 'b'], ['est_admin', 'b'], ['created_at', 's'], ['rang', 's']],
   tours: [
     ['id', 's'], ['numero', 'n'], ['date', 's'], ['heure_debut', 's'], ['lieu', 's'], ['hote_1', 's'], ['hote_2', 's'], ['statut', 's'],
     ['programme_ambiance', 's'], ['compte_rendu', 's'], ['montant_cotisation_applique', 'n'], ['motif_annulation', 's'], ['created_at', 's'],
@@ -44,6 +44,7 @@ const ENUMS: Record<string, (string | null)[]> = {
   'demandes.type': ['permission', 'autre'],
   'demandes.statut': ['en_attente', 'acceptee', 'refusee'],
   'comptes.poste': ['presidence', 'secretariat', 'tresorerie', 'ambiance', 'communication', null],
+  'comptes.rang': ['titulaire', 'adjoint', null],
   'comptes.poste_demande': ['presidence', 'secretariat', 'tresorerie', 'ambiance', 'communication', null],
 };
 

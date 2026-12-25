@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
-import type { Data, JournalEntry } from './types';
+import { posteComplet, type Data, type JournalEntry } from './types';
 import { nomMembre } from './rules';
 
 type Cell = string | number | boolean | null | undefined;
@@ -123,7 +123,7 @@ export function classeur(data: Data, journal: JournalEntry[]): Sheet[] {
     { name: 'Annonces', rows: [['Date', 'Auteur', 'Texte', 'Retirée'], ...data.annonces.map((a) => [a.created_at, a.auteur, a.texte, a.archivee])] },
     {
       name: 'Comptes',
-      rows: [['Nom', 'Téléphone', 'E-mail', 'Relié à', 'Poste demandé', 'Poste validé', 'Administratrice'], ...data.comptes.map((c) => [c.nom, c.telephone, c.email, nm(c.membre_id), c.poste_demande, c.poste_valide ? c.poste : '', c.est_admin])],
+      rows: [['Nom', 'Téléphone', 'E-mail', 'Relié à', 'Poste demandé', 'Poste validé', 'Administratrice'], ...data.comptes.map((c) => [c.nom, c.telephone, c.email, nm(c.membre_id), c.poste_demande, c.poste_valide && c.poste ? posteComplet(c.poste, c.rang) : '', c.est_admin])],
     },
     {
       name: 'Réglages',

@@ -16,7 +16,7 @@ import { toast } from '../data/toast';
 import { aujourdhui, couleurAleatoire, dateHeure, telLien, uuid } from '../lib/format';
 import { classeur, telecharger, xlsx } from '../lib/export';
 import { trierMembres } from '../lib/rules';
-import { POSTES, POSTE_LABEL, type Compte, type JournalEntry, type Membre, type Poste } from '../lib/types';
+import { POSTES, POSTE_LABEL, RANGS, posteComplet, rangLabel, type Compte, type JournalEntry, type Membre, type Poste, type Rang } from '../lib/types';
 
 export function Famille() {
   const { data, droits } = useApp();
@@ -102,11 +102,16 @@ export function Famille() {
 
         <Bloc icone="🗂️" titre="Transparence et sauvegarde">
           <div className="liste">
-            <button className="btn btn-secondaire btn-large" onClick={() => setJournal(true)}>
-              📖 Journal des modifications
-            </button>
+            {droits.admin && (
+              <button className="btn btn-secondaire btn-large" onClick={() => setJournal(true)}>
+                📖 Journal des modifications
+              </button>
+            )}
             {droits.admin && <ExportBouton />}
-            <p className="texte-doux petit">Rien n'est jamais supprimé : les membres, tours et amendes sont archivés, et chaque modification est notée dans le journal.</p>
+            <p className="texte-doux petit">
+              Rien n'est jamais supprimé : les membres, tours et amendes sont archivés, et chaque modification est notée dans le journal
+              {droits.admin ? '. Toi seule peux le lire.' : ", que l'administratrice peut consulter."}
+            </p>
           </div>
         </Bloc>
       </div>
@@ -133,7 +138,7 @@ function MonCompte() {
     : me.est_admin
       ? 'Administratrice'
       : me.poste && me.poste_valide
-        ? POSTE_LABEL[me.poste]
+        ? posteComplet(me.poste, me.rang)
         : me.poste_demande
           ? `${POSTE_LABEL[me.poste_demande]} (en attente de validation)`
           : 'Membre du bureau (poste à choisir)';
@@ -503,6 +508,11 @@ function Validations() {
   const [codePour, setCodePour] = useState<Compte | null>(null);
   const nomDe = (c: Compte) => (c.membre_id ? data.membres.find((m) => m.id === c.membre_id)?.nom : null) ?? c.nom;
   const maj = (c: Compte, patch: Partial<Compte>, message: string) => mutate({ kind: 'update', table: 'comptes', key: { id: c.id }, patch }, { message });
+  /** Qui occupe déjà cette place (titulaire ou remplaçante) de ce poste. */
+  const occupante = (p: Poste, r: Rang, sauf: string) => {
+    const x = data.comptes.find((o) => o.id !== sauf && o.poste === p && o.poste_valide && (o.rang ?? 'titulaire') === r);
+    return x ? nomDe(x) : null;
+  };
   return (
     <Bloc icone="✅" titre="Inscriptions au bureau à valider" ton={enAttente.length ? 'corail' : undefined}>
       {enAttente.length === 0 ? (
@@ -519,10 +529,24 @@ function Validations() {
                   {c.telephone ? ` · ${c.telephone}` : ''}
                   {!c.membre_id ? ' · pas encore reliée à un nom' : ''}
                 </div>
+                {RANGS.every((r) => occupante(c.poste_demande!, r, c.id)) && (
+                  <div className="detail montant-corail">Les deux places sont prises : retire d'abord quelqu'un de ce poste (« Voir tous les comptes »).</div>
+                )}
                 <div className="rangee" style={{ marginTop: 6 }}>
-                  <button className="btn btn-vert btn-petit" onClick={() => maj(c, { poste: c.poste_demande, poste_valide: true }, `${nomDe(c)} validée : ${POSTE_LABEL[c.poste_demande!]}`)}>
-                    Valider
-                  </button>
+                  {RANGS.map((r) => {
+                    const prise = occupante(c.poste_demande!, r, c.id);
+                    return (
+                      <button
+                        key={r}
+                        className="btn btn-vert btn-petit"
+                        disabled={!!prise}
+                        title={prise ? `Place prise par ${prise}` : undefined}
+                        onClick={() => maj(c, { poste: c.poste_demande, poste_valide: true, rang: r }, `${nomDe(c)} validée : ${posteComplet(c.poste_demande!, r)}`)}
+                      >
+                        {rangLabel(c.poste_demande!, r)}
+                      </button>
+                    );
+                  })}
                   <button className="btn btn-rouge btn-petit" onClick={() => maj(c, { poste_demande: null, poste: null, poste_valide: false }, 'Demande refusée')}>
                     Refuser
                   </button>
@@ -543,7 +567,7 @@ function Validations() {
               <div className="corps">
                 <div className="nom">{nomDe(c)}</div>
                 <div className="detail">
-                  {c.est_admin ? 'Administratrice' : c.poste && c.poste_valide ? POSTE_LABEL[c.poste] : 'Membre'}
+                  {c.est_admin ? 'Administratrice' : c.poste && c.poste_valide ? posteComplet(c.poste, c.rang) : 'Membre'}
                   {c.telephone ? ` · ${c.telephone}` : ''}
                 </div>
               </div>
@@ -560,11 +584,35 @@ function Validations() {
               <ChoixPoste
                 valeur={edite.poste_valide ? edite.poste : null}
                 onChange={(p) => {
-                  maj(edite, { poste: p, poste_demande: p, poste_valide: !!p }, p ? `Poste attribué : ${POSTE_LABEL[p]}` : 'Poste retiré');
-                  setEdite(null);
+                  // la place libre : titulaire d'abord, sinon remplaçante
+                  const r: Rang | null = p ? (RANGS.find((x) => !occupante(p, x, edite.id)) ?? 'titulaire') : null;
+                  if (maj(edite, { poste: p, poste_demande: p, poste_valide: !!p, rang: r }, p ? `Poste attribué : ${posteComplet(p, r)}` : 'Poste retiré')) setEdite(null);
                 }}
               />
             </div>
+            {edite.poste && edite.poste_valide && (
+              <div className="champ">
+                <span className="label">Place</span>
+                <div className="choix">
+                  {RANGS.map((r) => {
+                    const prise = occupante(edite.poste!, r, edite.id);
+                    return (
+                      <button
+                        key={r}
+                        className={`puce ${(edite.rang ?? 'titulaire') === r ? 'active' : ''}`}
+                        disabled={!!prise}
+                        onClick={() => {
+                          if (maj(edite, { rang: r }, `${nomDe(edite)} : ${posteComplet(edite.poste!, r)}`)) setEdite(null);
+                        }}
+                      >
+                        {rangLabel(edite.poste!, r)}
+                        {prise ? ` · ${prise}` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="champ">
               <span className="label">Nom dans la liste de la famille</span>
               <select

@@ -149,7 +149,7 @@ describe('tirage au sort (4.5)', () => {
 
 describe('droits (7.2)', () => {
   const compte = (poste: Compte['poste'], valide = true, admin = false): Compte => ({
-    id: 'me', membre_id: null, nom: 'x', telephone: null, email: null, poste_demande: poste, poste, poste_valide: valide, est_admin: admin, created_at: '',
+    id: 'me', membre_id: null, nom: 'x', telephone: null, email: null, poste_demande: poste, poste, poste_valide: valide, rang: null, est_admin: admin, created_at: '',
   });
   const presence = { kind: 'upsert' as const, table: 'presences' as const, row: { tour_id: 't', membre_id: 'm' } };
   it('chaque poste ne gère que sa partie', () => {

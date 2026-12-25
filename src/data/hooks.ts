@@ -1,6 +1,6 @@
 import { useStore } from './store';
 import { droits } from '../lib/perms';
-import { POSTES, type Data, type Poste, type Tour } from '../lib/types';
+import { POSTES, type Data, type Poste, type Rang, type Tour } from '../lib/types';
 import { nomMembre } from '../lib/rules';
 import { prenom } from '../lib/format';
 
@@ -16,6 +16,7 @@ export interface Responsable {
   compteId: string;
   nom: string;
   telephone: string | null;
+  rang: Rang;
 }
 
 export function bureau(data: Data): Record<Poste, Responsable[]> & { admin: Responsable[] } {
@@ -23,10 +24,11 @@ export function bureau(data: Data): Record<Poste, Responsable[]> & { admin: Resp
   res.admin = [];
   for (const c of data.comptes) {
     const m = c.membre_id ? data.membres.find((x) => x.id === c.membre_id) : null;
-    const r = { compteId: c.id, nom: m?.nom ?? c.nom, telephone: c.telephone || m?.telephone || null };
+    const r: Responsable = { compteId: c.id, nom: m?.nom ?? c.nom, telephone: c.telephone || m?.telephone || null, rang: c.rang ?? 'titulaire' };
     if (c.poste && c.poste_valide) res[c.poste].push(r);
     if (c.est_admin) res.admin.push(r);
   }
+  for (const p of POSTES) res[p].sort((a, b) => (a.rang === b.rang ? 0 : a.rang === 'titulaire' ? -1 : 1));
   return res;
 }
 
