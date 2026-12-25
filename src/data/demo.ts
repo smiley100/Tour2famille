@@ -2,6 +2,7 @@ import { applyOp, commencerSeance, terminerTour } from './apply';
 import { BackendError, type Backend } from './backend';
 import { ajouterJours, aujourdhui, COULEURS_AVATAR } from '../lib/format';
 import { conflitInteret, peutChangerPhoto, peutEcrire } from '../lib/perms';
+import { cassePar } from '../lib/coherence';
 import { EMPTY_DATA } from '../lib/types';
 import type { Annonce, Compte, Data, Demande, JournalEntry, Membre, Op, Poste, TableName, Tour } from '../lib/types';
 
@@ -43,7 +44,7 @@ function dernierDimanche(avant: string): string {
   return d;
 }
 
-function seed(): Data {
+export function seed(): Data {
   const today = aujourdhui();
   const now = new Date().toISOString();
   const debut = ajouterJours(today, -200);
@@ -221,6 +222,8 @@ export function createDemoBackend(): Backend {
       if (refus) throw new BackendError(refus, true);
       const ctx = { compteId: me?.id ?? null, now: new Date().toISOString() };
       const next = applyOp(db, op, ctx); // reproduit aussi les déclencheurs du serveur
+      const casse = cassePar(db, next);
+      if (casse) throw new BackendError(casse, true);
       localStorage.setItem(DB_KEY, JSON.stringify(next));
       const journal: JournalEntry[] = JSON.parse(localStorage.getItem(JOURNAL_KEY) || '[]');
       journal.unshift({

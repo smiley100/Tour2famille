@@ -3,6 +3,7 @@ import { applyOp } from './apply';
 import { BackendError, type Backend } from './backend';
 import { toast } from './toast';
 import { conflitInteret, peutEcrire } from '../lib/perms';
+import { cassePar } from '../lib/coherence';
 import { EMPTY_DATA, type Compte, type Data, type Op } from '../lib/types';
 import { uuid } from '../lib/format';
 import { majPhotos } from './photos';
@@ -30,6 +31,8 @@ export interface StoreState {
   moiId: string | null;
   /** Les écritures attendent une reconnexion au bureau. */
   sessionExpiree: boolean;
+  /** Les modifications refusées par le serveur après coup (hors ligne) : affichées jusqu'à ce qu'on les lise. */
+  refus: { id: string; message: string; at: string }[];
 }
 
 interface Queued {
@@ -53,6 +56,7 @@ let state: StoreState = {
   loadRaison: null,
   moiId: typeof localStorage === 'undefined' ? null : localStorage.getItem('tdf-moi'),
   sessionExpiree: false,
+  refus: [],
 };
 const listeners = new Set<() => void>();
 let flushing = false;
@@ -84,12 +88,32 @@ function recompute(extra: Partial<StoreState> = {}) {
   set({ data, me, pending: queue.length, ...extra });
 }
 
+let avertiStockage = false;
 function saveQueue() {
   try {
     localStorage.setItem(key('outbox'), JSON.stringify(queue));
+    avertiStockage = false;
   } catch {
-    /* stockage plein : la file reste en mémoire */
+    // Mémoire du téléphone pleine : la file reste en mémoire, mais serait perdue si on ferme l'appli. On le dit.
+    if (!avertiStockage) toast('La mémoire du téléphone est pleine : garde l’appli ouverte avec du réseau le temps que tes modifications partent.', 'error', undefined, 9000);
+    avertiStockage = true;
   }
+}
+
+/** Une modification refusée par le serveur : on la garde visible (bandeau), pas seulement un message qui passe. */
+function noterRefus(message: string) {
+  const refus = [{ id: uuid(), message, at: new Date().toISOString() }, ...state.refus].slice(0, 20);
+  try {
+    localStorage.setItem(key('refus'), JSON.stringify(refus));
+  } catch {
+    /* le bandeau reste affiché jusqu'à la fermeture */
+  }
+  set({ refus });
+}
+
+export function effacerRefus() {
+  localStorage.removeItem(key('refus'));
+  set({ refus: [] });
 }
 
 function saveSnapshot() {
@@ -104,15 +128,33 @@ export async function startStore(b: Backend, compteId: string | null) {
   if (unsubscribe) unsubscribe();
   backend = b;
   state = { ...state, compteId };
+  // Les modifications pas encore envoyées : on ne les jette JAMAIS sans le dire.
+  const brut = localStorage.getItem(key('outbox'));
   try {
-    queue = JSON.parse(localStorage.getItem(key('outbox')) || '[]');
+    const q = JSON.parse(brut || '[]');
+    if (!Array.isArray(q)) throw new Error('file illisible');
+    queue = q.filter((x) => x && typeof x === 'object' && x.op);
+  } catch {
+    queue = [];
+    if (brut) {
+      localStorage.setItem(key('outbox-illisible-' + Date.now()), brut);
+      toast('Des modifications enregistrées sur ce téléphone n’ont pas pu être relues. Elles sont gardées de côté : préviens l’administratrice.', 'error', undefined, 12000);
+    }
+  }
+  try {
+    const r = JSON.parse(localStorage.getItem(key('refus')) || '[]');
+    if (Array.isArray(r)) state = { ...state, refus: r };
+  } catch {
+    /* bandeau des refus illisible : on repart sans */
+  }
+  try {
     const snap = JSON.parse(localStorage.getItem(key('snapshot')) || 'null');
     if (snap?.data) {
       server = { ...EMPTY_DATA, ...snap.data };
       recompute({ ready: true, lastSync: snap.at });
     }
   } catch {
-    queue = [];
+    /* copie locale abîmée : on recharge tout depuis le serveur, rien n'est perdu */
   }
   unsubscribe = b.subscribe(() => scheduleRefresh(250));
   window.addEventListener('online', onOnline);
@@ -179,7 +221,13 @@ export function mutate(op: Op | Op[], opts: { skipCheck?: boolean; message?: str
         toast(refus, 'error');
         return false;
       }
-      d = applyOp(d, o, ctx);
+      const suivant = applyOp(d, o, ctx);
+      const casse = cassePar(d, suivant);
+      if (casse) {
+        toast(casse, 'error');
+        return false;
+      }
+      d = suivant;
     }
   }
   for (const o of ops) queue.push({ id: uuid(), op: o, at: new Date().toISOString() });
@@ -199,7 +247,11 @@ async function flush() {
       const lot = backend.runBatch ? queue.slice(0, 25) : queue.slice(0, 1);
       let resultats: (string | null)[];
       try {
-        if (backend.runBatch) resultats = await backend.runBatch(lot.map((q) => q.op));
+        if (backend.runBatch) {
+          resultats = await backend.runBatch(lot.map((q) => q.op));
+          // Une réponse incomplète : on ne retire rien de la file (sinon des modifications disparaîtraient)
+          if (!Array.isArray(resultats) || resultats.length !== lot.length) throw new Error('réponse incomplète du serveur');
+        }
         else {
           try {
             await backend.run(lot[0].op);
@@ -224,8 +276,10 @@ async function flush() {
       queue = queue.filter((q) => !envoyes.has(q.id));
       saveQueue();
       resultats.forEach((r) => {
-        if (r) toast(`Modification refusée : ${r}`, 'error');
-        else wrote = true;
+        if (r) {
+          toast(`Modification refusée : ${r}`, 'error');
+          noterRefus(r);
+        } else wrote = true;
       });
       if (resultats.some(Boolean)) recompute();
       set({ pending: queue.length, online: true });

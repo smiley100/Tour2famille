@@ -36,7 +36,10 @@ export function applyOp(data: Data, op: Op, ctx: ApplyCtx): Data {
   switch (op.kind) {
     case 'insert':
     case 'upsert': {
-      if (op.table === 'reglages') return { ...data, reglages: { ...data.reglages, ...(op.row as object) } };
+      if (op.table === 'reglages') {
+        const r = { ...data.reglages, ...(op.row as object) };
+        return afterWrite({ ...data, reglages: r }, 'reglages', data.reglages as unknown as Row, r as unknown as Row, ctx);
+      }
       const key = keyOf(op.table, op.row);
       const list = listOf(data, op.table);
       const idx = list.findIndex((r) => matches(r, key));
@@ -46,12 +49,20 @@ export function applyOp(data: Data, op: Op, ctx: ApplyCtx): Data {
         next = [...list];
         next[idx] = { ...list[idx], ...op.row };
       } else {
-        next = [...list, { ...defaults(op.table, ctx), ...op.row }];
+        const row = { ...defaults(op.table, ctx), ...op.row };
+        // deux téléphones hors ligne peuvent programmer « le tour n°6 » en même temps : le second devient le n°7
+        if (op.table === 'tours' && data.tours.some((t) => t.statut !== 'annule' && t.numero === row.numero)) {
+          row.numero = Math.max(0, ...data.tours.map((t) => t.numero)) + 1;
+        }
+        next = [...list, row];
       }
       return afterWrite(withList(data, op.table, next), op.table, idx >= 0 ? list[idx] : null, op.row, ctx);
     }
     case 'update': {
-      if (op.table === 'reglages') return { ...data, reglages: { ...data.reglages, ...(op.patch as object) } };
+      if (op.table === 'reglages') {
+        const r = { ...data.reglages, ...(op.patch as object) };
+        return afterWrite({ ...data, reglages: r }, 'reglages', data.reglages as unknown as Row, r as unknown as Row, ctx);
+      }
       const list = listOf(data, op.table);
       const idx = list.findIndex((r) => matches(r, op.key));
       if (idx < 0) return data;
@@ -96,11 +107,23 @@ function defaults(table: TableName, ctx: ApplyCtx): Row {
   }
 }
 
-function afterWrite(data: Data, table: TableName, _before: Row | null, after: Row, ctx: ApplyCtx): Data {
+function afterWrite(data: Data, table: TableName, before: Row | null, after: Row, ctx: ApplyCtx): Data {
   if (table === 'presences') {
     return syncAmendeRetard(data, after.tour_id as string, after.membre_id as string, ctx);
   }
+  // L'heure du tour change : les retards déjà notés sont recalculés avec la nouvelle heure (sauf tour terminé ou annulé)
+  if (table === 'tours' && before && before.heure_debut !== after.heure_debut && (after.statut === 'a_venir' || after.statut === 'en_cours')) {
+    return recalculerRetards(data, after.id as string, ctx);
+  }
+  // Les montants ou l'heure limite changent : on recalcule les séances en cours (les tours terminés gardent leurs amendes)
+  if (table === 'reglages' && before && ['heure_debut', 'heure_limite', 'amende_retard_1', 'amende_retard_2'].some((k) => before[k] !== after[k])) {
+    return data.tours.filter((t) => t.statut === 'en_cours').reduce((d, t) => recalculerRetards(d, t.id, ctx), data);
+  }
   return data;
+}
+
+function recalculerRetards(data: Data, tourId: string, ctx: ApplyCtx): Data {
+  return data.presences.filter((p) => p.tour_id === tourId).reduce((d, p) => syncAmendeRetard(d, tourId, p.membre_id, ctx), data);
 }
 
 /** Même logique que le déclencheur SQL `calc_amende_retard`. */

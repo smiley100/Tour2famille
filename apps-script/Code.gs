@@ -161,7 +161,10 @@ var TDF = (() => {
     switch (op.kind) {
       case "insert":
       case "upsert": {
-        if (op.table === "reglages") return { ...data, reglages: { ...data.reglages, ...op.row } };
+        if (op.table === "reglages") {
+          const r = { ...data.reglages, ...op.row };
+          return afterWrite({ ...data, reglages: r }, "reglages", data.reglages, r, ctx);
+        }
         const key = keyOf(op.table, op.row);
         const list = listOf(data, op.table);
         const idx = list.findIndex((r) => matches(r, key));
@@ -171,12 +174,19 @@ var TDF = (() => {
           next = [...list];
           next[idx] = { ...list[idx], ...op.row };
         } else {
-          next = [...list, { ...defaults(op.table, ctx), ...op.row }];
+          const row = { ...defaults(op.table, ctx), ...op.row };
+          if (op.table === "tours" && data.tours.some((t) => t.statut !== "annule" && t.numero === row.numero)) {
+            row.numero = Math.max(0, ...data.tours.map((t) => t.numero)) + 1;
+          }
+          next = [...list, row];
         }
         return afterWrite(withList(data, op.table, next), op.table, idx >= 0 ? list[idx] : null, op.row, ctx);
       }
       case "update": {
-        if (op.table === "reglages") return { ...data, reglages: { ...data.reglages, ...op.patch } };
+        if (op.table === "reglages") {
+          const r = { ...data.reglages, ...op.patch };
+          return afterWrite({ ...data, reglages: r }, "reglages", data.reglages, r, ctx);
+        }
         const list = listOf(data, op.table);
         const idx = list.findIndex((r) => matches(r, op.key));
         if (idx < 0) return data;
@@ -219,11 +229,20 @@ var TDF = (() => {
         return {};
     }
   }
-  function afterWrite(data, table, _before, after, ctx) {
+  function afterWrite(data, table, before, after, ctx) {
     if (table === "presences") {
       return syncAmendeRetard(data, after.tour_id, after.membre_id, ctx);
     }
+    if (table === "tours" && before && before.heure_debut !== after.heure_debut && (after.statut === "a_venir" || after.statut === "en_cours")) {
+      return recalculerRetards(data, after.id, ctx);
+    }
+    if (table === "reglages" && before && ["heure_debut", "heure_limite", "amende_retard_1", "amende_retard_2"].some((k) => before[k] !== after[k])) {
+      return data.tours.filter((t) => t.statut === "en_cours").reduce((d, t) => recalculerRetards(d, t.id, ctx), data);
+    }
     return data;
+  }
+  function recalculerRetards(data, tourId, ctx) {
+    return data.presences.filter((p) => p.tour_id === tourId).reduce((d, p) => syncAmendeRetard(d, tourId, p.membre_id, ctx), data);
   }
   function syncAmendeRetard(data, tourId, membreId, ctx) {
     const tour = data.tours.find((t) => t.id === tourId);
@@ -421,6 +440,156 @@ var TDF = (() => {
     return p > fait;
   }
 
+  // src/lib/coherence.ts
+  var DATE = /^\d{4}-\d{2}-\d{2}$/;
+  function problemes(d) {
+    var _a, _b, _c, _d, _e;
+    const res = [];
+    const p = (cle, message) => res.push({ cle, message });
+    const membres = new Map(d.membres.map((m) => [m.id, m]));
+    const tours = new Map(d.tours.map((t) => [t.id, t]));
+    const nomMembre = (id) => {
+      var _a2;
+      return id && ((_a2 = membres.get(id)) == null ? void 0 : _a2.nom) || "cette personne";
+    };
+    const noms = /* @__PURE__ */ new Map();
+    for (const m of d.membres) {
+      if (!((_a = m.nom) == null ? void 0 : _a.trim())) p(`membre-nom:${m.id}`, "Chaque membre doit avoir un nom.");
+      const n = String((_b = m.nom) != null ? _b : "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      if (m.active && noms.has(n)) p(`membre-double:${n}`, `Il y a déjà une membre qui s'appelle ${m.nom} : ajoute un nom de famille ou un surnom pour les distinguer.`);
+      if (m.active) noms.set(n, m.id);
+      if (m.active && m.date_sortie) p(`membre-sortie:${m.id}`, `${m.nom} est active mais a une date de sortie.`);
+    }
+    if (d.comptes.length > 0 && !d.comptes.some((c) => c.est_admin)) p("admin", "Il faut toujours une administratrice.");
+    const relies = /* @__PURE__ */ new Map();
+    const places = /* @__PURE__ */ new Map();
+    for (const c of d.comptes) {
+      if (c.membre_id) {
+        if (relies.has(c.membre_id)) p(`compte-nom:${c.membre_id}`, `${nomMembre(c.membre_id)} est reliée à deux comptes du bureau.`);
+        relies.set(c.membre_id, c.id);
+        if (!membres.has(c.membre_id)) p(`compte-membre:${c.id}`, "Un compte est relié à un nom qui n’existe pas.");
+      }
+      if (c.poste_valide && !c.poste) p(`compte-poste:${c.id}`, "Un poste validé doit être un vrai poste.");
+      if (c.poste && c.poste_valide) {
+        const k = `${c.poste}/${(_c = c.rang) != null ? _c : "titulaire"}`;
+        if (places.has(k)) p(`place:${k}`, "Deux personnes occupent la même place au bureau.");
+        places.set(k, c.id);
+      }
+    }
+    const numeros = /* @__PURE__ */ new Map();
+    for (const t of d.tours) {
+      if (!DATE.test((_d = t.date) != null ? _d : "")) p(`tour-date:${t.id}`, `La date du tour n°${t.numero} est invalide.`);
+      if (t.hote_1 && t.hote_1 === t.hote_2) p(`tour-hotes:${t.id}`, `Les deux hôtes du tour n°${t.numero} sont la même personne.`);
+      for (const h of [t.hote_1, t.hote_2]) if (h && !membres.has(h)) p(`tour-hote:${t.id}:${h}`, `Un hôte du tour n°${t.numero} n'est pas dans la liste de la famille.`);
+      if (t.statut !== "annule") {
+        if (numeros.has(t.numero)) p(`tour-numero:${t.numero}`, `Il y a déjà un tour n°${t.numero}.`);
+        numeros.set(t.numero, t.id);
+      }
+    }
+    for (const x of d.presences) {
+      const t = tours.get(x.tour_id);
+      if (!t) p(`presence-tour:${x.tour_id}/${x.membre_id}`, "Une présence est notée pour un tour qui n’existe pas.");
+      if (!membres.has(x.membre_id)) p(`presence-membre:${x.tour_id}/${x.membre_id}`, "Une présence est notée pour une personne qui n’existe pas.");
+      if (x.statut === "presente" && x.heure_arrivee && !/^([01]\d|2[0-3]):[0-5]\d/.test(x.heure_arrivee)) p(`presence-heure:${x.tour_id}/${x.membre_id}`, "Heure d’arrivée invalide.");
+    }
+    for (const c of d.cotisations) {
+      const t = tours.get(c.tour_id);
+      if (!t) p(`cot-tour:${c.tour_id}/${c.membre_id}`, "Une cotisation est notée pour un tour qui n’existe pas.");
+      if (!membres.has(c.membre_id)) p(`cot-membre:${c.tour_id}/${c.membre_id}`, "Une cotisation est notée pour une personne qui n’existe pas.");
+    }
+    const actives = /* @__PURE__ */ new Map();
+    for (const a of d.amendes) {
+      if (!membres.has(a.membre_id)) p(`amende-membre:${a.id}`, "Une amende est notée pour une personne qui n’existe pas.");
+      if (a.tour_id && !tours.has(a.tour_id)) p(`amende-tour:${a.id}`, "Une amende est rattachée à un tour qui n’existe pas.");
+      if (a.payee && a.annulee) p(`amende-payee-annulee:${a.id}`, "Une amende payée ne peut pas être annulée : rembourse-la d’abord (retire le paiement).");
+      if (a.payee && a.montant === null) p(`amende-sans-montant:${a.id}`, "On ne peut pas encaisser une amende dont le montant n’est pas fixé.");
+      if (!a.annulee && a.tour_id && (a.type === "retard" || a.type === "absences")) {
+        const k = `${a.type}/${a.tour_id}/${a.membre_id}`;
+        if (actives.has(k)) p(`amende-double:${k}`, `${nomMembre(a.membre_id)} a déjà une amende ${a.type === "retard" ? "de retard" : "d'absences"} pour ce tour.`);
+        actives.set(k, a.id);
+      }
+    }
+    for (const x of d.demandes) {
+      if (!membres.has(x.membre_id)) p(`demande-membre:${x.id}`, "Une demande est faite au nom d’une personne qui n’existe pas.");
+      for (const t of x.tours) if (!tours.has(t)) p(`demande-tour:${x.id}:${t}`, "Une demande porte sur un tour qui n’existe pas.");
+    }
+    for (const c of (_e = d.comptages) != null ? _e : []) if (!tours.has(c.tour_id)) p(`comptage-tour:${c.id}`, "Un comptage est rattaché à un tour qui n’existe pas.");
+    const r = d.reglages;
+    if (r.heure_limite <= r.heure_debut) p("reglages-heures", "L’heure limite doit être après l’heure de début.");
+    if (r.amende_retard_2 < r.amende_retard_1) p("reglages-retard", "L’amende après l’heure limite doit être au moins égale à la première.");
+    return res;
+  }
+  var SUITE = {
+    a_venir: ["a_venir", "en_cours", "termine", "annule"],
+    en_cours: ["en_cours", "termine", "annule"],
+    termine: ["termine"],
+    annule: ["annule"]
+  };
+  function transitionsInterdites(avant, apres) {
+    const res = [];
+    const toursAvant = new Map(avant.tours.map((t) => [t.id, t]));
+    for (const t of apres.tours) {
+      const a = toursAvant.get(t.id);
+      if (a && !SUITE[a.statut].includes(t.statut)) {
+        res.push({
+          cle: `tour-statut:${t.id}`,
+          message: a.statut === "termine" ? `Le tour n°${t.numero} est terminé : il ne peut plus changer d'état. Les corrections se font sur les présences et la caisse.` : a.statut === "annule" ? `Le tour n°${t.numero} est annulé : il ne peut pas reprendre. Programme un nouveau tour.` : `Le tour n°${t.numero} ne peut pas passer de « ${a.statut} » à « ${t.statut} ».`
+        });
+      }
+      if (a && a.statut === "termine" && (a.hote_1 !== t.hote_1 || a.hote_2 !== t.hote_2)) {
+        res.push({ cle: `tour-hotes-fige:${t.id}`, message: `Le tour n°${t.numero} est terminé : ses hôtes ne changent plus.` });
+      }
+    }
+    const amendesAvant = new Map(avant.amendes.map((x) => [x.id, x]));
+    for (const x of apres.amendes) {
+      const a = amendesAvant.get(x.id);
+      if ((a == null ? void 0 : a.payee) && x.payee && a.montant !== x.montant) res.push({ cle: `amende-montant:${x.id}`, message: "Cette amende est déjà payée : son montant ne change plus." });
+      if (a && a.membre_id !== x.membre_id) res.push({ cle: `amende-personne:${x.id}`, message: "Une amende ne change pas de personne : annule-la et crée la bonne." });
+    }
+    const membresAvant = new Map(avant.membres.map((m) => [m.id, m]));
+    for (const m of apres.membres) {
+      const a = membresAvant.get(m.id);
+      if ((a == null ? void 0 : a.active) && !m.active) {
+        const t = apres.tours.find((x) => (x.statut === "a_venir" || x.statut === "en_cours") && estHote(x, m.id));
+        if (t) res.push({ cle: `membre-hote:${m.id}`, message: `${m.nom} reçoit le tour n°${t.numero} : change d'abord les hôtes de ce tour.` });
+      }
+    }
+    const toursApres = new Map(apres.tours.map((t) => [t.id, t]));
+    const nom = (id) => {
+      var _a, _b;
+      return (_b = (_a = apres.membres.find((m) => m.id === id)) == null ? void 0 : _a.nom) != null ? _b : "cette personne";
+    };
+    const presAvant = new Map(avant.presences.map((x) => [`${x.tour_id}/${x.membre_id}`, JSON.stringify(x)]));
+    for (const x of apres.presences) {
+      if (presAvant.get(`${x.tour_id}/${x.membre_id}`) === JSON.stringify(x)) continue;
+      const t = toursApres.get(x.tour_id);
+      if (!t) continue;
+      if (t.statut === "annule") res.push({ cle: `presence-annule:${t.id}`, message: `Le tour n°${t.numero} est annulé : on n'y note plus de présence.` });
+      if (x.statut === "absente" && estHote(t, x.membre_id)) res.push({ cle: `presence-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne peut pas être notée absente.` });
+    }
+    const cotAvant = new Map(avant.cotisations.map((x) => [`${x.tour_id}/${x.membre_id}`, JSON.stringify(x)]));
+    for (const x of apres.cotisations) {
+      if (cotAvant.get(`${x.tour_id}/${x.membre_id}`) === JSON.stringify(x) || !x.payee) continue;
+      const t = toursApres.get(x.tour_id);
+      if (!t) continue;
+      if (t.statut === "annule") res.push({ cle: `cot-annule:${t.id}`, message: `Le tour n°${t.numero} est annulé : on n'y encaisse plus de cotisation.` });
+      if (estHote(t, x.membre_id)) res.push({ cle: `cot-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne cotise pas, elle reçoit.` });
+    }
+    const comptesAvant = new Map(avant.comptes.map((c) => [c.id, c]));
+    for (const c of apres.comptes) {
+      const a = comptesAvant.get(c.id);
+      if ((a == null ? void 0 : a.est_admin) && !c.est_admin && !apres.comptes.some((x) => x.est_admin)) res.push({ cle: "admin-derniere", message: "Il faut toujours une administratrice." });
+    }
+    return res;
+  }
+  function cassePar(avant, apres) {
+    var _a, _b;
+    const deja = new Set(problemes(avant).map((x) => x.cle));
+    const nouveau = problemes(apres).find((x) => !deja.has(x.cle));
+    if (nouveau) return nouveau.message;
+    return (_b = (_a = transitionsInterdites(avant, apres)[0]) == null ? void 0 : _a.message) != null ? _b : null;
+  }
+
   // src/server/schema.ts
   var SCHEMA = {
     membres: [["id", "s"], ["nom", "s"], ["telephone", "s"], ["couleur", "s"], ["active", "b"], ["date_entree", "s"], ["date_sortie", "s"], ["created_at", "s"]],
@@ -565,10 +734,8 @@ var TDF = (() => {
       if (HEURES.includes(k) && val !== null && !/^([01]\d|2[0-3]):[0-5]\d/.test(String(val))) return `Heure invalide pour ${k}.`;
       out[k] = val;
     }
-    if (!partiel) {
-      for (const k of (_a = OBLIGATOIRES[table]) != null ? _a : []) {
-        if (out[k] === null || out[k] === void 0 || out[k] === "") return `Il manque : ${k}.`;
-      }
+    for (const k of (_a = OBLIGATOIRES[table]) != null ? _a : []) {
+      if (partiel ? k in out && (out[k] === null || out[k] === "") : out[k] === null || out[k] === void 0 || out[k] === "") return `Il manque : ${k}.`;
     }
     return out;
   }
@@ -1068,7 +1235,13 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
         continue;
       }
       if (op.kind === "update" && op.table === "comptes" && !compte.est_admin) delete op.patch.telephone;
-      data = applyOp(data, op, ctx);
+      const suivant = applyOp(data, op, ctx);
+      const casse = cassePar(data, suivant);
+      if (casse) {
+        resultats.push(casse);
+        continue;
+      }
+      data = suivant;
       resultats.push(null);
     }
     enregistrer(st, avant, data, compte);

@@ -128,10 +128,9 @@ function nettoyerChamps(table: TableName, src: unknown, partiel: boolean): Row |
     if (HEURES.includes(k) && val !== null && !/^([01]\d|2[0-3]):[0-5]\d/.test(String(val))) return `Heure invalide pour ${k}.`;
     out[k] = val;
   }
-  if (!partiel) {
-    for (const k of OBLIGATOIRES[table] ?? []) {
-      if (out[k] === null || out[k] === undefined || out[k] === '') return `Il manque : ${k}.`;
-    }
+  for (const k of OBLIGATOIRES[table] ?? []) {
+    // à la création : obligatoire ; en modification : on ne peut pas le vider
+    if (partiel ? k in out && (out[k] === null || out[k] === '') : out[k] === null || out[k] === undefined || out[k] === '') return `Il manque : ${k}.`;
   }
   return out;
 }

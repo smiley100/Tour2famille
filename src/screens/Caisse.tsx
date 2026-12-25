@@ -237,7 +237,9 @@ function ActionsAmende({ a }: { a: Amende }) {
   const maj = (patch: Partial<Amende>, message: string) => mutate({ kind: 'update', table: 'amendes', key: { id: a.id }, patch }, { message });
   return (
     <div className="rangee" style={{ marginTop: 6 }}>
-      {!a.payee ? (
+      {!a.payee && a.montant === null ? (
+        <span className="texte-doux petit">Montant à fixer avant de l’encaisser</span>
+      ) : !a.payee ? (
         <button className="btn btn-vert btn-petit" onClick={() => maj({ payee: true, date_paiement: new Date().toISOString() }, 'Amende réglée ✓')}>
           Payée ✓
         </button>

@@ -8,7 +8,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "build:script": "node scripts/build-script.mjs",
-    "serveur": "node scripts/serveur-local.mjs"
+    "serveur": "node scripts/serveur-local.mjs",
+    "e2e": "playwright test --trace off"
   },
   "repository": {
     "type": "git",
@@ -26,6 +27,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

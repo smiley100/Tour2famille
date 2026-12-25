@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { lireReglageOuverture, Ouverture } from './components/Ouverture';
 import { Panneau, Toasts } from './components/ui';
+import { BandeauRefus } from './components/EnTete';
 import { Accueil } from './screens/Accueil';
 import { Tours, FicheTour } from './screens/Tours';
 import { Seance } from './screens/Seance';
@@ -26,6 +27,7 @@ function Coquille({ bandeau }: { bandeau?: React.ReactNode }) {
   return (
     <div className="app">
       {bandeau}
+      <BandeauRefus />
       <main>
         {route.onglet === 'accueil' && <Accueil />}
         {route.onglet === 'tours' && <Tours />}

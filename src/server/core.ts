@@ -6,6 +6,7 @@
 import { applyOp } from '../data/apply';
 import { uuid } from '../lib/base';
 import { conflitInteret, peutChangerPhoto, peutEcrire, photoEnAttente } from '../lib/perms';
+import { cassePar } from '../lib/coherence';
 import { POSTES, TABLE_KEYS, type Compte, type Data, type JournalEntry, type Poste, type TableName } from '../lib/types';
 import { cleDe, nettoyerOp } from './schema';
 
@@ -542,7 +543,14 @@ function ecrire(st: Stockage, r: Row): Reponse {
     }
     // Une personne ne change pas elle-même son numéro de connexion
     if (op.kind === 'update' && op.table === 'comptes' && !compte.est_admin) delete op.patch.telephone;
-    data = applyOp(data, op, ctx);
+    const suivant = applyOp(data, op, ctx);
+    // Les règles de cohérence (coherence.ts) : rien ne doit les casser, quel que soit le chemin
+    const casse = cassePar(data, suivant);
+    if (casse) {
+      resultats.push(casse);
+      continue;
+    }
+    data = suivant;
     resultats.push(null);
   }
   enregistrer(st, avant, data, compte);

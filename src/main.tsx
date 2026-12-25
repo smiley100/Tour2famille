@@ -8,11 +8,15 @@ import '@fontsource/nunito/latin-900.css';
 import './styles.css';
 import { App } from './App';
 import { registerSW } from 'virtual:pwa-register';
+import { Secours, surveillerErreurs } from './components/Secours';
 
 registerSW({ immediate: true });
+surveillerErreurs();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Secours>
+      <App />
+    </Secours>
   </StrictMode>,
 );

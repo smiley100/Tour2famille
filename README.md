@@ -20,7 +20,10 @@
 - **Nothing is ever deleted.** There are no deletes, only archiving or cancelling. Every change is journaled with who, when, and the values before and after. Data can be exported to Excel at any time.
 - **Built for the treasurer.** A "count the cash" screen compares the money actually counted with what was ticked as paid, explains a gap ("someone may have been ticked without paying"), and keeps every count in a tamper-proof log.
 - **A little delight.** It opens with an animation: the members gather on a turning circle and an hibiscus blooms. The sound is a djembe "ta-dum" and kora notes, synthesised live with the Web Audio API, with no audio files.
-- **Tested where it matters.** 51 tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. End-to-end flows were checked with Playwright.
+- **Data invariants, enforced on both sides.** `src/lib/coherence.ts` lists the rules that must always hold (no host paying or marked absent, no paid fine cancelled or re-priced, no finished tour reopened, no duplicate fine, no unknown member or tour, always one admin…). The server refuses any write that would break one, and the app runs the same check before sending, so offline phones get the same answer.
+- **Property-based test.** `invariants.test.ts` replays 7,500 random writes, good and bad, from every bureau role, and checks after each one that every invariant still holds, nothing was deleted, nobody wrote outside their rights, the app and the server gave the same verdict, and the change was logged. A full season (draw, late arrivals, contributions, closing, absences, leave, cash count, cancelled tour) is replayed to the franc in `saison.test.ts`.
+- **No silent failure.** A write refused by the server after the fact (sent offline) stays on screen until read; unsent changes are never dropped, even when the phone's storage is unreadable; a crashing screen shows a recovery page instead of a blank one.
+- **Tested where it matters.** 62 unit tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. 17 Playwright tests run real phone flows on every push, against the local backend (the bureau on two phones, the "it's not me" account bug, an offline write refused by the server, every demo role and tab, the séance, the cash count).
 
 ## Architecture
 
@@ -43,7 +46,8 @@ React 19 · TypeScript · Vite · vite-plugin-pwa (Workbox) · Google Apps Scrip
 ```bash
 npm install
 npm run dev      # demo mode
-npm test         # 51 tests
+npm test         # 62 unit tests
+npm run e2e      # 17 browser tests (Playwright)
 npm run serveur  # local backend (family code WAXX-2027); then: VITE_API_URL=http://localhost:8787 npm run dev
 ```
 
