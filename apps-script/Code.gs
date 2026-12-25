@@ -1281,9 +1281,12 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
 
 Code de la famille : ${p.getProperty("CODE_FAMILLE")}
 
-Étape suivante : Déployer > Nouveau déploiement > Application Web (voir la feuille « Lisez-moi »).`;
+Étape suivante : Déployer > Gérer les déploiements > ✏️ > Nouvelle version (ou Nouveau déploiement la première fois). Voir la feuille « Lisez-moi ».`;
     Logger.log(msg);
-    alerte(msg);
+    try {
+      ss.toast("Code de la famille : " + p.getProperty("CODE_FAMILLE") + " · détails dans la feuille « Lisez-moi »", "Installation terminée ✅", 20);
+    } catch {
+    }
   }
   function ecrireLisezMoi() {
     const ss = classeur();

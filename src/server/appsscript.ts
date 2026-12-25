@@ -277,9 +277,14 @@ export function installer() {
   ecrireLisezMoi();
   const feuille1 = ss.getSheetByName('Feuille 1') || ss.getSheetByName('Sheet1');
   if (feuille1 && feuille1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(feuille1);
-  const msg = `Installation terminée ✅\n\nCode de la famille : ${p.getProperty('CODE_FAMILLE')}\n\nÉtape suivante : Déployer > Nouveau déploiement > Application Web (voir la feuille « Lisez-moi »).`;
+  const msg = `Installation terminée ✅\n\nCode de la famille : ${p.getProperty('CODE_FAMILLE')}\n\nÉtape suivante : Déployer > Gérer les déploiements > ✏️ > Nouvelle version (ou Nouveau déploiement la première fois). Voir la feuille « Lisez-moi ».`;
   Logger.log(msg);
-  alerte(msg);
+  // Pas de fenêtre qui attend un clic : lancée depuis l'éditeur, elle bloquerait jusqu'au délai maximum de Google (6 min)
+  try {
+    ss.toast('Code de la famille : ' + p.getProperty('CODE_FAMILLE') + ' · détails dans la feuille « Lisez-moi »', 'Installation terminée ✅', 20);
+  } catch {
+    /* sans classeur ouvert : le message est dans le journal d'exécution */
+  }
 }
 
 function ecrireLisezMoi() {
