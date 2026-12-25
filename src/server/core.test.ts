@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { traiter, type Reponse } from './core';
 import { etatVide, stockageMemoire, type EtatMemoire } from './memoire';
+
+// Les dates des tours de test sont en 2027 : on se place au milieu de la saison (le temps continue de passer)
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2027-06-01T12:00:00Z'));
+});
+afterAll(() => vi.useRealTimers());
 
 const CODE = 'TEST-1234';
 
@@ -412,14 +419,14 @@ describe('comptages de la caisse', () => {
     preparer(etat);
     const admin = inscrire(appel, '771111111', null);
     const sec = inscrire(appel, '772222222', 'secretariat');
-    const ligne = { id: 'k1', tour_id: 't1', montant_cotisations_attendu: 5000, montant_cotisations_compte: 4000, montant_amendes_attendu: 0, montant_amendes_compte: 0, saisie_par: 'faux' };
+    const ligne = { id: 'k1', tour_id: 't1', montant_cotisations_attendu: 5000, montant_amendes_attendu: 0, montant_especes_attendu: 5000, montant_especes_compte: 4000, montant_mobile_attendu: 0, montant_mobile_compte: 0, saisie_par: 'faux' };
     appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'insert', table: 'tours', row: { id: 't1', numero: 1, date: '2027-01-10', hote_1: 'm1', hote_2: 'm2' } }] });
     expect(appel({ action: 'ecrire', jeton: sec.jeton, ops: [{ kind: 'insert', table: 'comptages', row: ligne }] }).resultats[0]).toMatch(/trésorerie/);
     // un comptage pour un tour qui n'existe pas : refusé
     expect(appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'insert', table: 'comptages', row: { ...ligne, id: 'k0', tour_id: 'inconnu' } }] }).resultats[0]).toMatch(/n’existe pas/);
     expect(appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'insert', table: 'comptages', row: ligne }] }).resultats).toEqual([null]);
-    expect(etat.data.comptages[0]).toMatchObject({ montant_cotisations_compte: 4000, saisie_par: admin.compteId });
-    const r = appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptages', key: { id: 'k1' }, patch: { montant_cotisations_compte: 5000 } }] });
+    expect(etat.data.comptages[0]).toMatchObject({ montant_especes_compte: 4000, saisie_par: admin.compteId });
+    const r = appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'comptages', key: { id: 'k1' }, patch: { montant_especes_compte: 5000 } }] });
     expect(r.resultats[0]).toMatch(/ne se modifie pas/);
     expect(etat.journal.some((j) => j.table_nom === 'comptages')).toBe(true);
   });

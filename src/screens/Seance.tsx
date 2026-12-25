@@ -6,9 +6,9 @@ import { binome, useApp } from '../data/hooks';
 import { mutate } from '../data/store';
 import { toast } from '../data/toast';
 import { aller } from '../lib/nav';
-import { dateTitre, fcfa, heure, heureMaintenant } from '../lib/format';
-import { aCotise, amendeRetard, analyseAbsences, cagnotte, estHote, participants, permissionAcceptee, presenceDe } from '../lib/rules';
-import type { Membre, Tour } from '../lib/types';
+import { aujourdhui, dateTitre, fcfa, heure, heureMaintenant, prenom } from '../lib/format';
+import { aCotise, amendeRetard, analyseAbsences, attenduDe, caisseOuverte, cagnotte, dispenses, estHote, participants, partsTexte, permissionAcceptee, presenceDe, reciprocites, nomMembre } from '../lib/rules';
+import { MOYEN_LABEL, type Membre, type Moyen, type Tour } from '../lib/types';
 
 type Filtre = 'toutes' | 'attente' | 'cotisation';
 
@@ -23,12 +23,13 @@ export function Seance({ id }: { id: string }) {
   const etaitComplete = useRef<boolean | null>(null);
   const peutLancer = droits.secretariat || droits.tresorerie || droits.presidence;
 
+  const ouverte = !!t && caisseOuverte(t, aujourdhui());
   useEffect(() => {
-    if (t && t.statut === 'a_venir' && peutLancer && !lance.current) {
+    if (t && ouverte && t.statut === 'a_venir' && peutLancer && !lance.current) {
       lance.current = true;
       mutate({ kind: 'rpc', fn: 'commencer_seance', args: { p_tour: t.id } }, { message: 'La séance commence ! Les hôtes sont notées présentes 🏠' });
     }
-  }, [t, peutLancer]);
+  }, [t, peutLancer, ouverte]);
 
   const calc = useMemo(() => {
     if (!t) return null;
@@ -60,6 +61,21 @@ export function Seance({ id }: { id: string }) {
   }
 
   const { pers, risqueAvant, cag } = calc;
+  if (!ouverte) {
+    return (
+      <div className="plein">
+        <div className="plein-inner contenu" style={{ paddingTop: 40 }}>
+          <p className="bloc-vide">
+            📅 La séance et la caisse s'ouvrent le jour du tour : <b>{dateTitre(t.date)}</b>.<br />
+            Rien ne peut être coché ni encaissé avant.
+          </p>
+          <button className="btn btn-secondaire" onClick={() => aller(`tours/${t.id}`)}>
+            Retour au tour
+          </button>
+        </div>
+      </div>
+    );
+  }
   const presentes = pers.filter((m) => presenceDe(data, t.id, m.id)?.statut === 'presente').length;
   const lecture = t.statut === 'termine' || t.statut === 'annule';
   const visibles = pers.filter((m) => {
@@ -93,7 +109,7 @@ export function Seance({ id }: { id: string }) {
             <div style={{ width: `${pers.length ? (presentes / pers.length) * 100 : 0}%` }} />
           </div>
           <div className="petit gras" style={{ marginTop: 8 }}>
-            💰 {cag.payees} / {cag.cotisantes.length} ont cotisé · chaque hôte reçoit {fcfa(cag.partEncaissee)}{!cag.complete && cag.partHote !== null ? ` (sur ${fcfa(cag.partHote)} prévus)` : ''}
+            💰 {cag.payees} / {cag.cotisantes.length} ont cotisé · à remettre : {partsTexte(data, cag, 'recu', (n) => fcfa(n))}
             {cag.manque !== null && cag.manque > 0 && ` · il manque ${fcfa(cag.manque)}`}
             {cag.complete && ' · cagnotte complète 🎉'}
           </div>
@@ -156,7 +172,11 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
   const sec = droits.secretariat && !lecture;
   const tres = droits.tresorerie && !lecture;
   const appuiLong = useAppuiLong(() => sec && p?.statut && !hote && onCorriger());
-  const montant = cagnotte(data, t).montant;
+  const reci = reciprocites(data, t);
+  const disp = dispenses(data, t, m.id, reci);
+  const du = attenduDe(data, t, m.id, reci);
+  const cot = data.cotisations.find((c) => c.tour_id === t.id && c.membre_id === m.id && c.payee);
+  const [detail, setDetail] = useState(false);
 
   const marquer = (statut: 'presente' | 'absente') => {
     const h = heureMaintenant();
@@ -170,14 +190,11 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
     }
   };
 
-  const cotiser = () => {
-    if (cotise) {
-      mutate({ kind: 'update', table: 'cotisations', key: { tour_id: t.id, membre_id: m.id }, patch: { payee: false, date_paiement: null } });
-      toast(`Cotisation de ${m.nom} retirée`, 'info');
-    } else {
-      mutate({ kind: 'upsert', table: 'cotisations', row: { tour_id: t.id, membre_id: m.id, montant, payee: true, date_paiement: new Date().toISOString() } });
+  // Paiement rapide : ce qu'elle doit (les deux hôtes, ou seulement celle dont elle n'est pas dispensée)
+  const cotiser = (moyen: Moyen) => {
+    const pourHote = disp.length === 1 ? (disp[0].de === t.hote_1 ? t.hote_2 : t.hote_1) : null;
+    if (mutate({ kind: 'upsert', table: 'cotisations', row: { tour_id: t.id, membre_id: m.id, montant: du, payee: true, pour_hote: pourHote, moyen, date_paiement: new Date().toISOString() } }))
       navigator.vibrate?.(15);
-    }
   };
 
   let statut: string;
@@ -193,6 +210,12 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="nom gras ellipsis">{m.nom}</div>
           <div className={`petit gras ${deuxieme ? 'montant-rouge' : amende ? 'montant-corail' : p?.statut === 'presente' ? 'montant-vert' : 'texte-doux'}`}>{statut}</div>
+          {disp.map((d) => (
+            <div className="petit texte-doux" key={d.de}>
+              ↔️ Ne cotise pas pour {prenom(nomMembre(data, d.de))} (tour n°{d.tour.numero})
+            </div>
+          ))}
+          {cot?.pour_hote && <div className="petit texte-doux">Seulement pour {prenom(nomMembre(data, cot.pour_hote))}</div>}
         </div>
         {amende > 0 && <span className="pastille p-corail">{fcfa(amende)}</span>}
         {sec && p?.statut && !hote && (
@@ -226,17 +249,113 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
           <div className="btn statut-abs" style={{ cursor: 'default', fontSize: '0.9rem' }}>
             Reçoit la cagnotte
           </div>
+        ) : du === 0 && !cotise ? (
+          <div className="btn statut-abs" style={{ cursor: 'default', fontSize: '0.85rem' }}>
+            Rien à verser (réciprocité)
+          </div>
+        ) : tres && !cotise ? (
+          <div className="rangee" style={{ flexWrap: 'nowrap', gap: 4 }}>
+            <button className="btn btn-cotise" style={{ flex: 1, padding: '8px 4px' }} onClick={() => cotiser('especes')} aria-label={`${m.nom} a cotisé en espèces`}>
+              💵 {du === null ? 'Espèces' : fcfa(du)}
+            </button>
+            <button className="btn btn-cotise" style={{ flex: 1, padding: '8px 4px' }} onClick={() => cotiser('mobile_money')} aria-label={`${m.nom} a cotisé par mobile money`}>
+              📱 Mobile
+            </button>
+            <button className="btn btn-cotise" style={{ padding: '8px 6px' }} onClick={() => setDetail(true)} aria-label={`Autre choix pour la cotisation de ${m.nom}`}>
+              ⋯
+            </button>
+          </div>
         ) : tres ? (
-          <button className={`btn btn-cotise ${cotise ? 'fait' : ''}`} onClick={cotiser} aria-pressed={cotise}>
-            {cotise ? 'A cotisé 💰 ✓' : 'A cotisé 💰'}
+          <button className="btn btn-cotise fait" onClick={() => setDetail(true)} aria-pressed>
+            {cot?.moyen === 'mobile_money' ? '📱' : '💵'} A cotisé ✓
           </button>
         ) : (
           <div className={`btn ${cotise ? 'btn-cotise fait' : 'statut-abs'}`} style={{ cursor: 'default' }}>
-            {cotise ? 'A cotisé 💰' : 'Pas encore cotisé'}
+            {cotise ? `${cot?.moyen === 'mobile_money' ? '📱' : '💵'} A cotisé` : 'Pas encore cotisé'}
           </div>
         )}
       </div>
+      {tres && <DetailCotisation t={t} m={m} ouvert={detail} onFermer={() => setDetail(false)} />}
     </div>
+  );
+}
+
+/** La cotisation en détail : pour qui (les deux hôtes ou une seule), comment (espèces ou mobile money), ou la retirer. */
+function DetailCotisation({ t, m, ouvert, onFermer }: { t: Tour; m: Membre; ouvert: boolean; onFermer: () => void }) {
+  const { data } = useApp();
+  const reci = reciprocites(data, t);
+  const disp = dispenses(data, t, m.id, reci);
+  const cot = data.cotisations.find((c) => c.tour_id === t.id && c.membre_id === m.id && c.payee);
+  const montant = cagnotte(data, t).montant;
+  const hotes = [t.hote_1, t.hote_2].filter((h): h is string => !!h);
+  const defaut = cot ? cot.pour_hote ?? 'deux' : disp.length === 1 ? (hotes.find((h) => h !== disp[0].de) ?? 'deux') : 'deux';
+  const [pour, setPour] = useState<string>(defaut);
+  const [moyen, setMoyen] = useState<Moyen>(cot?.moyen ?? 'especes');
+  const [vu, setVu] = useState(false);
+  if (ouvert && !vu) {
+    setVu(true);
+    setPour(defaut);
+    setMoyen(cot?.moyen ?? 'especes');
+  }
+  if (!ouvert && vu) setVu(false);
+  const part = montant === null ? null : montant / (hotes.length || 1);
+  const somme = montant === null ? null : pour === 'deux' ? montant : part;
+  const enregistrer = () => {
+    const ok = mutate(
+      { kind: 'upsert', table: 'cotisations', row: { tour_id: t.id, membre_id: m.id, montant: somme, payee: true, pour_hote: pour === 'deux' ? null : pour, moyen, date_paiement: cot?.date_paiement ?? new Date().toISOString() } },
+      { message: `Cotisation de ${m.nom} : ${fcfa(somme)} ✓` },
+    );
+    if (ok) onFermer();
+  };
+  const retirer = () => {
+    if (mutate({ kind: 'update', table: 'cotisations', key: { tour_id: t.id, membre_id: m.id }, patch: { payee: false, date_paiement: null } }, { message: `Cotisation de ${m.nom} retirée` })) onFermer();
+  };
+  return (
+    <Panneau ouvert={ouvert} onFermer={onFermer} titre={`💰 Cotisation de ${m.nom}`}>
+      {disp.map((d) => (
+        <p className="bloc-vide petit" key={d.de}>
+          ↔️ Au tour n°{d.tour.numero}, {nomMembre(data, d.de)} n'a pas cotisé pour {prenom(m.nom)}. Cette fois, {prenom(m.nom)} ne cotise pas pour elle : c'est la
+          réciprocité (une seule fois).
+        </p>
+      ))}
+      <div className="champ">
+        <span className="label">Pour qui ?</span>
+        <div className="choix">
+          <button className={`puce ${pour === 'deux' ? 'active' : ''}`} onClick={() => setPour('deux')}>
+            Les deux hôtes · {fcfa(montant)}
+          </button>
+          {hotes.map((h) => (
+            <button key={h} className={`puce ${pour === h ? 'active' : ''}`} onClick={() => setPour(h)}>
+              Seulement {prenom(nomMembre(data, h))} · {fcfa(part)}
+            </button>
+          ))}
+        </div>
+        {pour !== 'deux' && !disp.some((d) => d.de !== pour) && (
+          <span className="aide">
+            Au prochain tour de {prenom(nomMembre(data, hotes.find((h) => h !== pour) ?? ''))}, {prenom(m.nom)} ne recevra pas sa part en retour : c'est la règle de
+            réciprocité.
+          </span>
+        )}
+      </div>
+      <div className="champ">
+        <span className="label">Comment ?</span>
+        <div className="choix">
+          {(['especes', 'mobile_money'] as Moyen[]).map((x) => (
+            <button key={x} className={`puce ${moyen === x ? 'active' : ''}`} onClick={() => setMoyen(x)}>
+              {MOYEN_LABEL[x]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <button className="btn btn-primaire btn-large" onClick={enregistrer}>
+        Enregistrer {fcfa(somme)}
+      </button>
+      {cot && (
+        <button className="btn btn-fantome" onClick={retirer}>
+          Retirer : elle n'a pas payé
+        </button>
+      )}
+    </Panneau>
   );
 }
 
@@ -310,7 +429,8 @@ function Recap({ t, ouvert, onFermer }: { t: Tour; ouvert: boolean; onFermer: ()
       <div className="carte">
         <b>Cotisations : {fcfa(cag.encaisse, 'montant à fixer')}</b>
         <div className="texte-doux petit">
-          {cag.payees} / {cag.cotisantes.length} ont cotisé · chaque hôte reçoit {fcfa(cag.partEncaissee)}{!cag.complete && cag.partHote !== null ? ` (sur ${fcfa(cag.partHote)} prévus)` : ''}
+          {cag.payees} / {cag.cotisantes.length} ont cotisé · à remettre : {partsTexte(data, cag, 'recu', (n) => fcfa(n))}
+          {!cag.complete && cag.prevu !== null && ` (prévu : ${partsTexte(data, cag, 'prevu', (n) => fcfa(n))})`}
           {cag.manque ? ` · il manque ${fcfa(cag.manque)}` : ''}
         </div>
       </div>

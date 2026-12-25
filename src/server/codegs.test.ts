@@ -2,10 +2,17 @@
  * Exécute le vrai fichier apps-script/Code.gs dans une imitation des services Google
  * (classeur, propriétés, verrou…), pour vérifier ce qui sera collé dans Apps Script.
  */
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import vm from 'node:vm';
+
+// Les tours de test sont en 2027 : on se place au milieu de la saison (la caisse ne s'ouvre que le jour J)
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2027-06-01T12:00:00Z'));
+});
+afterAll(() => vi.useRealTimers());
 
 function signe(buf: Buffer): number[] {
   return [...buf].map((b) => (b > 127 ? b - 256 : b));
@@ -92,7 +99,7 @@ function fauxGoogle() {
 
 function charger() {
   const { google, feuilles, proprietes, mails } = fauxGoogle();
-  const ctx = vm.createContext({ ...google });
+  const ctx = vm.createContext({ ...google, Date }); // même horloge que le test
   vm.runInContext(readFileSync('apps-script/Code.gs', 'utf8'), ctx);
   const appel = (req: Record<string, unknown>) => JSON.parse(vm.runInContext('doPost', ctx)({ postData: { contents: JSON.stringify(req) } }).contenu);
   return { ctx, appel, feuilles, proprietes, mails };

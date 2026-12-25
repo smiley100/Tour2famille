@@ -3,7 +3,7 @@ import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { TirageSheet } from './Tirage';
 import { binome, useApp } from '../data/hooks';
-import { backendMode, mutate } from '../data/store';
+import { mutate } from '../data/store';
 import { aller } from '../lib/nav';
 import { aujourdhui, compteARebours, dateTitre, fcfa, heure } from '../lib/format';
 import {
@@ -29,7 +29,7 @@ export const STATUT_TOUR: Record<StatutTour, { label: string; ton: 'rose' | 'pec
 export function seanceOuvrable(t: Tour): boolean {
   if (t.statut === 'en_cours') return true;
   if (t.statut !== 'a_venir') return false;
-  return backendMode() === 'demo' || t.date <= aujourdhui();
+  return t.date <= aujourdhui(); // le jour J, pas avant (le serveur le vérifie aussi)
 }
 
 export function Tours() {
@@ -177,7 +177,7 @@ export function FicheTour({ id }: { id: string }) {
                   <span>cagnotte</span>
                 </div>
                 <div className="chiffre">
-                  <b>{fcfa(c.partHote)}</b>
+                  <b>{c.egal ? fcfa(c.parHote[0]?.prevu ?? null) : c.parHote.map((h) => fcfa(h.prevu)).join(' / ')}</b>
                   <span>par hôte</span>
                 </div>
               </div>

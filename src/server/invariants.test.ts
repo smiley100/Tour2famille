@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { traiter, type Reponse } from './core';
 import { etatVide, stockageMemoire } from './memoire';
 import { nettoyerOp } from './schema';
@@ -6,6 +6,13 @@ import { cassePar, problemes } from '../lib/coherence';
 import { conflitInteret, droits, peutEcrire } from '../lib/perms';
 import { applyOp } from '../data/apply';
 import type { Compte, Data, Op, TableName } from '../lib/types';
+
+// Les dates des tours de test sont en 2027 : on se place au milieu de la saison (le temps continue de passer)
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2027-02-20T12:00:00Z'));
+});
+afterAll(() => vi.useRealTimers());
 
 /**
  * Test « au hasard » : des milliers d'écritures, bonnes ou mauvaises, par toutes les personnes du bureau.
@@ -93,7 +100,11 @@ function scenario(graine: number, pas: number) {
       case 'presences':
         return { kind: 'upsert', table, row: { tour_id: t(), membre_id: m(), statut: pick(['presente', 'absente', null, 'peut-etre']), heure_arrivee: heure() } };
       case 'cotisations':
-        return { kind: 'upsert', table, row: { tour_id: t(), membre_id: m(), montant: montant(), payee: r() < 0.7, date_paiement: '2027-01-10T14:00:00.000Z' } };
+        return {
+          kind: 'upsert',
+          table,
+          row: { tour_id: t(), membre_id: m(), montant: pick([2500, 1250, montant()]), payee: r() < 0.7, pour_hote: pick([null, null, m()]), moyen: pick(['especes', 'mobile_money', null, 'cheque']), date_paiement: '2027-01-10T14:00:00.000Z' },
+        };
       case 'amendes':
         return r() < 0.4
           ? { kind: 'insert', table, row: { id: `a${Math.floor(r() * 1e6)}`, membre_id: m(), tour_id: pick([...ids('tours'), null]), type: pick(['retard', 'absences', 'autre']), montant: montant(), motif: 'x' } }
@@ -110,7 +121,7 @@ function scenario(graine: number, pas: number) {
       case 'annonces':
         return { kind: 'insert', table, row: { id: `an${Math.floor(r() * 1e6)}`, texte: 'Rendez-vous dimanche' } };
       case 'comptages':
-        return { kind: 'insert', table, row: { id: `k${Math.floor(r() * 1e6)}`, tour_id: t(), montant_cotisations_attendu: 5000, montant_cotisations_compte: montant(), montant_amendes_attendu: 0, montant_amendes_compte: 0 } };
+        return { kind: 'insert', table, row: { id: `k${Math.floor(r() * 1e6)}`, tour_id: t(), montant_cotisations_attendu: 5000, montant_amendes_attendu: 0, montant_especes_attendu: 5000, montant_especes_compte: montant(), montant_mobile_attendu: 0, montant_mobile_compte: pick([0, montant()]) } };
       default:
         return { kind: 'update', table: 'reglages', key: { id: 1 }, patch: pick([{ heure_limite: pick(['12:00', '13:30', '14:00']) }, { amende_retard_1: montant() }, { montant_cotisation: montant() }]) };
     }
@@ -131,7 +142,7 @@ function scenario(graine: number, pas: number) {
     let verdictAppli: string | null = typeof op === 'string' ? op : null;
     if (typeof op !== 'string') {
       const moi = avant.comptes.find((c) => c.id === auteur.id) ?? null;
-      verdictAppli = peutEcrire(moi, op) ?? conflitInteret(avant, moi, op) ?? cassePar(avant, applyOp(avant, op, { compteId: auteur.id, now: new Date().toISOString() }));
+      verdictAppli = peutEcrire(moi, op) ?? conflitInteret(avant, moi, op) ?? cassePar(avant, applyOp(avant, op, { compteId: auteur.id, now: new Date().toISOString() }), new Date().toISOString().slice(0, 10));
     }
 
     const rep = appel({ action: 'ecrire', jeton: jetons[auteur.id], ops: [brut] });

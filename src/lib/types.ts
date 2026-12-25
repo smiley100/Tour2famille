@@ -96,13 +96,21 @@ export interface Presence {
   updated_at: string;
 }
 
+/** Comment l'argent a été donné : en main (billets) ou par transfert (Wave, Orange Money…). */
+export type Moyen = 'especes' | 'mobile_money';
+export const MOYEN_LABEL: Record<Moyen, string> = { especes: '💵 Espèces', mobile_money: '📱 Mobile money' };
+
 export interface Cotisation {
   tour_id: string;
   membre_id: string;
+  /** Ce qu'elle a donné en tout pour ce tour (la moitié va à chaque hôte, sauf si `pour_hote`). */
   montant: number | null;
   payee: boolean;
   date_paiement: string | null;
   saisie_par: string | null;
+  /** null : pour les deux hôtes ; sinon, l'unique hôte pour qui elle a cotisé. */
+  pour_hote: string | null;
+  moyen: Moyen | null;
 }
 
 export type TypeAmende = 'retard' | 'absences' | 'autre';
@@ -120,6 +128,7 @@ export interface Amende {
   motif_annulation: string | null;
   saisie_par: string | null;
   created_at: string;
+  moyen: Moyen | null;
 }
 
 export type StatutDemande = 'en_attente' | 'acceptee' | 'refusee';
@@ -172,9 +181,14 @@ export interface Comptage {
   id: string;
   tour_id: string;
   montant_cotisations_attendu: number;
-  montant_cotisations_compte: number;
+  montant_cotisations_compte: number | null;
   montant_amendes_attendu: number;
-  montant_amendes_compte: number;
+  montant_amendes_compte: number | null;
+  /** Depuis la séparation espèces / mobile money (les anciens comptages ne les ont pas). */
+  montant_especes_attendu: number | null;
+  montant_especes_compte: number | null;
+  montant_mobile_attendu: number | null;
+  montant_mobile_compte: number | null;
   commentaire: string | null;
   saisie_par: string | null;
   created_at: string;

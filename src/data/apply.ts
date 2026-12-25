@@ -85,17 +85,17 @@ export function applyOp(data: Data, op: Op, ctx: ApplyCtx): Data {
 function defaults(table: TableName, ctx: ApplyCtx): Row {
   switch (table) {
     case 'amendes':
-      return { payee: false, annulee: false, date_paiement: null, motif_annulation: null, tour_id: null, saisie_par: ctx.compteId, created_at: ctx.now };
+      return { payee: false, annulee: false, date_paiement: null, motif_annulation: null, tour_id: null, saisie_par: ctx.compteId, created_at: ctx.now, moyen: null };
     case 'demandes':
       return { statut: 'en_attente', decidee_par: null, date_decision: null, commentaire: null, tours: [], created_at: ctx.now };
     case 'cotisations':
-      return { saisie_par: ctx.compteId, date_paiement: null };
+      return { saisie_par: ctx.compteId, date_paiement: null, pour_hote: null, moyen: null };
     case 'presences':
       return { heure_arrivee: null, updated_at: ctx.now };
     case 'annonces':
       return { archivee: false, created_at: ctx.now };
     case 'comptages':
-      return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now };
+      return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now, montant_especes_attendu: null, montant_especes_compte: null, montant_mobile_attendu: null, montant_mobile_compte: null };
     case 'membres':
       return { active: true, date_sortie: null, created_at: ctx.now };
     case 'tours':
@@ -158,6 +158,7 @@ export function syncAmendeRetard(data: Data, tourId: string, membreId: string, c
       motif_annulation: null,
       saisie_par: ctx.compteId,
       created_at: ctx.now,
+      moyen: null,
     };
     amendes.push(a);
   }

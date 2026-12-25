@@ -1,5 +1,5 @@
 import { estHote } from './rules';
-import type { Data, Op, StatutTour } from './types';
+import type { Data, Op, StatutTour, Tour } from './types';
 
 /**
  * Les règles qui doivent TOUJOURS être vraies dans les données, quel que soit le chemin pris pour les modifier.
@@ -108,6 +108,8 @@ export function problemes(d: Data): Probleme[] {
   const r = d.reglages;
   if (r.heure_limite <= r.heure_debut) p('reglages-heures', 'L’heure limite doit être après l’heure de début.');
   if (r.amende_retard_2 < r.amende_retard_1) p('reglages-retard', 'L’amende après l’heure limite doit être au moins égale à la première.');
+  // la cotisation est partagée à parts égales entre les deux hôtes
+  if (r.montant_cotisation !== null && r.montant_cotisation % 2 !== 0) p('reglages-pair', 'La cotisation est partagée en deux parts égales entre les hôtes : choisis un montant pair (par ex. 2 500 ou 3 000).');
 
   return res;
 }
@@ -124,11 +126,15 @@ const SUITE: Record<StatutTour, StatutTour[]> = {
  * un tour terminé ou annulé ne revient pas en arrière, une amende payée ne change pas de montant,
  * une membre qui reçoit un tour à venir ne quitte pas la tontine sans qu'on change d'abord les hôtes.
  */
-export function transitionsInterdites(avant: Data, apres: Data): Probleme[] {
+export function transitionsInterdites(avant: Data, apres: Data, aujourdhui?: string): Probleme[] {
   const res: Probleme[] = [];
   const toursAvant = new Map(avant.tours.map((t) => [t.id, t]));
+  // Le jour J : rien ne se coche ni ne s'encaisse avant la date du tour
+  const avantJourJ = (t: Tour) => !!aujourdhui && t.date > aujourdhui;
+  const jourJ = (t: Tour) => ({ cle: `jour-j:${t.id}`, message: `La séance et la caisse du tour n°${t.numero} s'ouvrent le jour du tour (${t.date.split('-').reverse().join('/')}).` });
   for (const t of apres.tours) {
     const a = toursAvant.get(t.id);
+    if (a && a.statut === 'a_venir' && t.statut !== 'a_venir' && t.statut !== 'annule' && avantJourJ(t)) res.push(jourJ(t));
     if (a && !SUITE[a.statut].includes(t.statut)) {
       res.push({
         cle: `tour-statut:${t.id}`,
@@ -166,6 +172,7 @@ export function transitionsInterdites(avant: Data, apres: Data): Probleme[] {
     if (presAvant.get(`${x.tour_id}/${x.membre_id}`) === JSON.stringify(x)) continue;
     const t = toursApres.get(x.tour_id);
     if (!t) continue;
+    if (avantJourJ(t)) res.push(jourJ(t));
     if (t.statut === 'annule') res.push({ cle: `presence-annule:${t.id}`, message: `Le tour n°${t.numero} est annulé : on n'y note plus de présence.` });
     if (x.statut === 'absente' && estHote(t, x.membre_id)) res.push({ cle: `presence-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne peut pas être notée absente.` });
   }
@@ -175,6 +182,15 @@ export function transitionsInterdites(avant: Data, apres: Data): Probleme[] {
     const t = toursApres.get(x.tour_id);
     if (!t) continue;
     if (t.statut === 'annule') res.push({ cle: `cot-annule:${t.id}`, message: `Le tour n°${t.numero} est annulé : on n'y encaisse plus de cotisation.` });
+    if (avantJourJ(t)) res.push(jourJ(t));
+    if (x.pour_hote && !estHote(t, x.pour_hote)) res.push({ cle: `cot-pour:${t.id}`, message: `${nom(x.pour_hote)} ne reçoit pas le tour n°${t.numero} : on ne peut pas cotiser « seulement pour elle ».` });
+    // le montant versé correspond à ce qui est dû : la cotisation entière (les deux hôtes) ou la moitié (une seule)
+    const m = t.montant_cotisation_applique ?? apres.reglages.montant_cotisation;
+    const nb = [t.hote_1, t.hote_2].filter(Boolean).length || 1;
+    const attendu = m === null ? null : x.pour_hote ? m / nb : m;
+    if (attendu !== null && x.montant !== null && x.montant !== attendu)
+      res.push({ cle: `cot-montant:${t.id}`, message: `La cotisation du tour n°${t.numero} est de ${m} FCFA (${m! / nb} pour chaque hôte) : ${x.montant} ne correspond pas.` });
+    if (x.moyen && x.moyen !== 'especes' && x.moyen !== 'mobile_money') res.push({ cle: `cot-moyen:${t.id}`, message: 'Moyen de paiement inconnu.' });
     if (estHote(t, x.membre_id)) res.push({ cle: `cot-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne cotise pas, elle reçoit.` });
   }
 
@@ -190,11 +206,11 @@ export function transitionsInterdites(avant: Data, apres: Data): Probleme[] {
  * Ce que cette écriture casserait : les problèmes qui n'existaient pas avant, et les changements interdits.
  * Les problèmes déjà présents (données anciennes) ne bloquent pas les autres écritures.
  */
-export function cassePar(avant: Data, apres: Data): string | null {
+export function cassePar(avant: Data, apres: Data, aujourdhui?: string): string | null {
   const deja = new Set(problemes(avant).map((x) => x.cle));
   const nouveau = problemes(apres).find((x) => !deja.has(x.cle));
   if (nouveau) return nouveau.message;
-  return transitionsInterdites(avant, apres)[0]?.message ?? null;
+  return transitionsInterdites(avant, apres, aujourdhui)[0]?.message ?? null;
 }
 
 /** Pour les tests : l'écriture `op` passe-t-elle, et sinon pourquoi. */

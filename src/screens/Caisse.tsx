@@ -7,8 +7,8 @@ import { ComptageArgent } from './Comptage';
 import { mutate } from '../data/store';
 import { aller } from '../lib/nav';
 import { dateCourte, fcfa, uuid } from '../lib/format';
-import { analyseAbsences, cotisationsDues, montantCotisation, nomMembre, soldeMembre, trierMembres, trierTours, type CasAbsences } from '../lib/rules';
-import type { Amende, Membre } from '../lib/types';
+import { analyseAbsences, cotisationsDues, dispenses, nomMembre, soldeMembre, trierMembres, trierTours, type CasAbsences } from '../lib/rules';
+import type { Amende, Membre, Moyen } from '../lib/types';
 
 type Vue = 'membres' | 'amendes' | 'demandes';
 
@@ -240,9 +240,14 @@ function ActionsAmende({ a }: { a: Amende }) {
       {!a.payee && a.montant === null ? (
         <span className="texte-doux petit">Montant à fixer avant de l’encaisser</span>
       ) : !a.payee ? (
-        <button className="btn btn-vert btn-petit" onClick={() => maj({ payee: true, date_paiement: new Date().toISOString() }, 'Amende réglée ✓')}>
-          Payée ✓
-        </button>
+        <>
+          <button className="btn btn-vert btn-petit" onClick={() => maj({ payee: true, moyen: 'especes', date_paiement: new Date().toISOString() }, 'Amende réglée en espèces ✓')}>
+            💵 Payée
+          </button>
+          <button className="btn btn-vert btn-petit" onClick={() => maj({ payee: true, moyen: 'mobile_money', date_paiement: new Date().toISOString() }, 'Amende réglée par mobile money ✓')}>
+            📱 Payée
+          </button>
+        </>
       ) : (
         <button className="btn btn-fantome btn-petit" onClick={() => maj({ payee: false, date_paiement: null }, 'Paiement retiré')}>
           Annuler le paiement
@@ -310,20 +315,28 @@ function DetailMembre({ m, onFermer }: { m: Membre | null; onFermer: () => void 
       <CotisationsNonVersees dues={s.cotisationsDues} />
       {droits.tresorerie && s.cotisationsDues.length > 0 && (
         <div className="liste">
-          {s.cotisationsDues.map((c) => (
-            <button
-              key={c.tour.id}
-              className="btn btn-vert btn-petit"
-              onClick={() => {
-                mutate(
-                  { kind: 'upsert', table: 'cotisations', row: { tour_id: c.tour.id, membre_id: m.id, montant: montantCotisation(data, c.tour), payee: true, date_paiement: new Date().toISOString() } },
-                  { message: 'Cotisation enregistrée 💰' },
-                );
-              }}
-            >
-              Cotisation du tour n°{c.tour.numero} payée ✓
-            </button>
-          ))}
+          {s.cotisationsDues.map((c) => {
+            const d = dispenses(data, c.tour, m.id);
+            const pourHote = d.length === 1 ? (d[0].de === c.tour.hote_1 ? c.tour.hote_2 : c.tour.hote_1) : null;
+            const payer = (moyen: Moyen) =>
+              mutate(
+                { kind: 'upsert', table: 'cotisations', row: { tour_id: c.tour.id, membre_id: m.id, montant: c.montant, payee: true, pour_hote: pourHote, moyen, date_paiement: new Date().toISOString() } },
+                { message: `Cotisation du tour n°${c.tour.numero} enregistrée 💰 (à remettre aux hôtes)` },
+              );
+            return (
+              <div className="rangee" key={c.tour.id}>
+                <span className="petit gras" style={{ flex: 1 }}>
+                  Tour n°{c.tour.numero} · {fcfa(c.montant)}
+                </span>
+                <button className="btn btn-vert btn-petit" onClick={() => payer('especes')}>
+                  💵 Payée
+                </button>
+                <button className="btn btn-vert btn-petit" onClick={() => payer('mobile_money')}>
+                  📱 Payée
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
       <h3>Amendes non payées</h3>

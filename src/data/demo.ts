@@ -88,7 +88,8 @@ export function seed(): Data {
 
   const dernier = dernierDimanche(ajouterJours(today, -8));
   const dates = [ajouterJours(dernier, -84), ajouterJours(dernier, -56), ajouterJours(dernier, -28), dernier];
-  const prochain = ajouterJours(dernier, 28);
+  // le prochain tour est aujourd'hui : on peut essayer la séance (la caisse ne s'ouvre que le jour J)
+  const prochain = today;
   const hotes: [string, string][] = [
     [id('Awa'), id('Fatou')],
     [id('Mariama'), id('Khady')],
@@ -161,7 +162,14 @@ export function seed(): Data {
       const h = retards[i]?.[m.id] || `12:${String(40 + ((m.id.length * 7 + i * 3) % 20)).padStart(2, '0')}`;
       data = applyOp(data, { kind: 'upsert', table: 'presences', row: { tour_id: t.id, membre_id: m.id, statut: abs ? 'absente' : 'presente', heure_arrivee: abs ? null : h } }, ctx);
       if (!nonCotise[i]?.includes(m.id)) {
-        data = applyOp(data, { kind: 'upsert', table: 'cotisations', row: { tour_id: t.id, membre_id: m.id, montant: 2500, payee: true, date_paiement: t.date + 'T13:30:00Z' } }, ctx);
+        // Au tour n°4, Bineta ne cotise que pour Coumba : au tour de Bineta, Sokhna ne cotisera pas pour elle (réciprocité)
+        const seulement = i === 3 && m.id === id('Bineta') ? id('Coumba') : null;
+        const moyen = membres.indexOf(m) % 3 === 0 ? 'mobile_money' : 'especes';
+        data = applyOp(
+          data,
+          { kind: 'upsert', table: 'cotisations', row: { tour_id: t.id, membre_id: m.id, montant: seulement ? 1250 : 2500, payee: true, pour_hote: seulement, moyen, date_paiement: t.date + 'T13:30:00Z' } },
+          ctx,
+        );
       }
     }
     data = terminerTour(data, t.id, ctx);
@@ -222,7 +230,7 @@ export function createDemoBackend(): Backend {
       if (refus) throw new BackendError(refus, true);
       const ctx = { compteId: me?.id ?? null, now: new Date().toISOString() };
       const next = applyOp(db, op, ctx); // reproduit aussi les déclencheurs du serveur
-      const casse = cassePar(db, next);
+      const casse = cassePar(db, next, aujourdhui());
       if (casse) throw new BackendError(casse, true);
       localStorage.setItem(DB_KEY, JSON.stringify(next));
       const journal: JournalEntry[] = JSON.parse(localStorage.getItem(JOURNAL_KEY) || '[]');

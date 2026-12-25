@@ -28,7 +28,7 @@ test('démo · une membre simple ne voit aucun bouton qui modifie', async ({ pag
   await demo(page, 'c-membre');
   for (const onglet of ['Accueil', 'Tours', 'Caisse', 'Famille']) {
     await page.getByRole('navigation').getByRole('button', { name: onglet }).click();
-    for (const b of ['+ Ajouter', "💵 Compter l'argent", 'Payée ✓', '🎲 Tirer au sort', '✏️ Modifier', 'Accepter', '+ Nouvelle annonce']) await expect(page.getByRole('button', { name: b, exact: true })).toHaveCount(0);
+    for (const b of ['+ Ajouter', "💵 Compter l'argent", '💵 Payée', '📱 Payée', '🎲 Tirer au sort', '✏️ Modifier', 'Accepter', '+ Nouvelle annonce']) await expect(page.getByRole('button', { name: b, exact: true })).toHaveCount(0);
   }
   await garde.verifier();
 });
@@ -59,8 +59,13 @@ test('démo · séance : arrivée en retard, cotisation, et la cagnotte suit', a
   await ligne.getByRole('button', { name: 'Là ✓' }).click();
   const meme = page.locator('.seance-ligne').filter({ hasText: nom });
   await expect(meme).toContainText(/Là ✓ à/);
-  await meme.getByRole('button', { name: 'A cotisé 💰' }).click();
-  await expect(meme.getByRole('button', { name: /A cotisé 💰 ✓/ })).toBeVisible();
+  await meme.getByRole('button', { name: /a cotisé en espèces/ }).click();
+  await expect(meme.getByRole('button', { name: /💵 A cotisé ✓/ })).toBeVisible();
+  // une autre paie par mobile money
+  const autre = page.locator('.seance-ligne').filter({ has: page.getByRole('button', { name: /par mobile money/ }) }).first();
+  const nomAutre = (await autre.locator('.nom').innerText()).trim();
+  await autre.getByRole('button', { name: /par mobile money/ }).click();
+  await expect(page.locator('.seance-ligne').filter({ hasText: nomAutre }).getByRole('button', { name: /📱 A cotisé ✓/ })).toBeVisible();
   // l'hôte n'a jamais de bouton « cotiser » ni « absente »
   const hote = page.locator('.seance-ligne').filter({ hasText: 'Hôte' }).first();
   await expect(hote.getByRole('button', { name: 'Absente' })).toHaveCount(0);
@@ -87,4 +92,58 @@ test("démo · l'aide à l'installation s'ouvre et « Plus tard » la range", as
   await page.getByRole('button', { name: 'Plus tard' }).click();
   await page.reload();
   await expect(page.getByText("Installe l'appli sur ton téléphone")).toHaveCount(0);
+});
+
+const prochainTour = (page: Page) =>
+  page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v1')!);
+    return d.tours.find((t: { statut: string }) => t.statut === 'a_venir').id as string;
+  });
+
+test('démo · réciprocité : Sokhna ne cotise que pour Astou, car Bineta n’avait pas cotisé pour elle', async ({ page }) => {
+  const garde = surveiller(page);
+  await demo(page, 'c-tresorerie');
+  await page.goto(`./#/seance/${await prochainTour(page)}`);
+  const sokhna = page.locator('.seance-ligne').filter({ hasText: 'Sokhna' });
+  await expect(sokhna).toContainText(/Ne cotise pas pour Bineta \(tour n°4\)/);
+  // le paiement rapide encaisse la moitié (la part d'Astou)
+  await expect(sokhna.getByRole('button', { name: /a cotisé en espèces/ })).toContainText('1 250');
+  await sokhna.getByRole('button', { name: /a cotisé en espèces/ }).click();
+  await sokhna.getByRole('button', { name: /A cotisé ✓/ }).click();
+  await expect(page.locator('.panneau')).toContainText(/Au tour n°4, Bineta .* n'a pas cotisé pour Sokhna/);
+  await page.locator('.panneau .fermer').click();
+  // une autre ne cotise que pour une hôte : choix « Seulement … » puis mobile money
+  const ligne = page.locator('.seance-ligne').filter({ has: page.getByRole('button', { name: /Autre choix/ }) }).first();
+  const nom = (await ligne.locator('.nom').innerText()).trim();
+  await ligne.getByRole('button', { name: /Autre choix/ }).click();
+  await page.locator('.panneau').getByRole('button', { name: /Seulement Astou/ }).click();
+  await expect(page.locator('.panneau')).toContainText(/ne recevra pas sa part en retour/);
+  await page.locator('.panneau').getByRole('button', { name: /Mobile money/ }).click();
+  await page.locator('.panneau').getByRole('button', { name: /Enregistrer 1 250/ }).click();
+  await expect(page.locator('.seance-ligne').filter({ hasText: nom })).toContainText('Seulement pour Astou');
+  // le comptage sépare les espèces et le mobile money, et dit combien remettre à chaque hôte
+  await page.getByRole('button', { name: /Compter l'argent/ }).click();
+  const p = page.locator('.panneau');
+  await expect(p).toContainText('💵 Espèces attendues');
+  await expect(p).toContainText('📱 Mobile money attendu');
+  await expect(p).toContainText('À remettre aux hôtes');
+  await expect(p).toContainText(/Sokhna \S+ ne cotise pas pour Bineta/);
+  await garde.verifier();
+});
+
+test('démo · la séance ne s’ouvre pas avant le jour J', async ({ page }) => {
+  await demo(page, 'c-secretariat');
+  const id = await prochainTour(page);
+  // la veille du tour
+  const veille = await page.evaluate((tid) => {
+    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v1')!);
+    return d.tours.find((t: { id: string }) => t.id === tid).date as string;
+  }, id);
+  await page.clock.setFixedTime(new Date(new Date(veille + 'T12:00:00Z').getTime() - 86400000));
+  await page.goto(`./#/seance/${id}`);
+  await page.reload();
+  await expect(page.getByText(/s'ouvrent le jour du tour/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Là ✓' })).toHaveCount(0);
+  const statut = await page.evaluate((tid) => JSON.parse(localStorage.getItem('tdf-demo-db-v1')!).tours.find((t: { id: string }) => t.id === tid).statut, id);
+  expect(statut).toBe('a_venir');
 });

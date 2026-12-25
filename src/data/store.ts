@@ -5,7 +5,7 @@ import { toast } from './toast';
 import { conflitInteret, peutEcrire } from '../lib/perms';
 import { cassePar } from '../lib/coherence';
 import { EMPTY_DATA, type Compte, type Data, type Op } from '../lib/types';
-import { uuid } from '../lib/format';
+import { aujourdhui, uuid } from '../lib/format';
 import { majPhotos } from './photos';
 
 /**
@@ -222,7 +222,7 @@ export function mutate(op: Op | Op[], opts: { skipCheck?: boolean; message?: str
         return false;
       }
       const suivant = applyOp(d, o, ctx);
-      const casse = cassePar(d, suivant);
+      const casse = cassePar(d, suivant, aujourdhui());
       if (casse) {
         toast(casse, 'error');
         return false;

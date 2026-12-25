@@ -3,8 +3,8 @@ import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
 import { useApp } from '../data/hooks';
 import { mutate } from '../data/store';
 import { fcfa, uuid } from '../lib/format';
-import { aCotise, attenduSeance, cagnotte, ecartComptage, estHote, nomCompte, nomMembre } from '../lib/rules';
-import type { Tour } from '../lib/types';
+import { attenduDe, attenduSeance, cagnotte, ecartComptage, nomCompte, nomMembre, totauxComptage } from '../lib/rules';
+import type { Moyen, Tour } from '../lib/types';
 
 const nombre = (v: string) => (v.trim() === '' ? null : Number(v.replace(/\s/g, '')));
 const heureDe = (iso: string) =>
@@ -13,7 +13,7 @@ const heureDe = (iso: string) =>
     minute: '2-digit',
   });
 
-function Verdict({ attendu, compte, quoi }: { attendu: number; compte: number | null; quoi: 'cotisations' | 'amendes' }) {
+function Verdict({ attendu, compte, quoi }: { attendu: number; compte: number | null; quoi: 'especes' | 'mobile' }) {
   if (compte === null) return null;
   const { ecart, verdict } = ecartComptage(attendu, compte);
   if (verdict === 'ok') return <div className="comptage-verdict ok">✅ Le compte est bon</div>;
@@ -22,9 +22,9 @@ function Verdict({ attendu, compte, quoi }: { attendu: number; compte: number | 
       <div className="comptage-verdict manque">
         🔴 Il manque <b>{fcfa(-ecart)}</b>
         <div className="petit">
-          {quoi === 'cotisations'
-            ? 'Quelqu’un a peut-être été cochée « payé » sans avoir donné l’argent. Revois la liste ci-dessous.'
-            : 'Une amende a peut-être été marquée réglée sans que l’argent soit donné.'}
+          {quoi === 'especes'
+            ? 'Quelqu’un a peut-être été cochée « espèces » sans avoir donné l’argent, ou a payé par transfert. Revois la liste ci-dessous.'
+            : 'Un transfert n’est peut-être pas encore arrivé, ou quelqu’un a été cochée « mobile money » au lieu d’« espèces ».'}
         </div>
       </div>
     );
@@ -32,32 +32,35 @@ function Verdict({ attendu, compte, quoi }: { attendu: number; compte: number | 
     <div className="comptage-verdict surplus">
       🟠 Il y a <b>{fcfa(ecart)}</b> en trop
       <div className="petit">
-        {quoi === 'cotisations'
-          ? 'Quelqu’un a peut-être payé sans être cochée. Regarde la liste « Pas encore cochées ».'
-          : 'Une amende a peut-être été payée sans être marquée réglée.'}
+        {quoi === 'especes'
+          ? 'Quelqu’un a peut-être payé sans être cochée, ou une amende réglée n’a pas été notée.'
+          : 'Quelqu’un a peut-être envoyé un transfert sans être cochée « mobile money ».'}
       </div>
     </div>
   );
 }
 
+const icone = (moyen: Moyen | null | undefined) => (moyen === 'mobile_money' ? '📱' : '💵');
+
 /** Pour la trésorerie : comparer l'argent attendu avec l'argent réellement compté, puis garder une trace du comptage. */
 export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; onFermer: () => void; tour: Tour }) {
   const { data, droits } = useApp();
-  const [cot, setCot] = useState('');
-  const [am, setAm] = useState('');
+  const [esp, setEsp] = useState('');
+  const [mob, setMob] = useState('');
   const [commentaire, setCommentaire] = useState('');
   const att = attenduSeance(data, tour);
   const cag = cagnotte(data, tour);
-  const cotAtt = att.cotisations ?? 0;
-  const vCot = nombre(cot);
-  const vAm = att.amendes > 0 || am ? nombre(am) : 0;
-  const payees = cag.cotisantes.filter((m) => aCotise(data, tour.id, m.id));
-  const nonPayees = cag.cotisantes.filter((m) => !aCotise(data, tour.id, m.id) && !estHote(tour, m.id));
+  const vEsp = nombre(esp);
+  const vMob = att.mobile > 0 || mob ? nombre(mob) : 0;
+  const cot = (id: string) => data.cotisations.find((c) => c.tour_id === tour.id && c.membre_id === id && c.payee);
+  const payees = cag.cotisantes.filter((m) => cot(m.id));
+  const nonPayees = cag.cotisantes.filter((m) => !cot(m.id) && attenduDe(data, tour, m.id) !== 0);
+  const viaMobile = payees.filter((m) => cot(m.id)?.moyen === 'mobile_money');
   const anciens = (data.comptages ?? []).filter((c) => c.tour_id === tour.id).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   const saisie = (set: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => set(e.target.value.replace(/[^\d\s]/g, ''));
 
   const enregistrer = () => {
-    if (vCot === null || vAm === null) return;
+    if (vEsp === null || vMob === null) return;
     const ok = mutate(
       {
         kind: 'insert',
@@ -65,10 +68,14 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
         row: {
           id: uuid(),
           tour_id: tour.id,
-          montant_cotisations_attendu: cotAtt,
-          montant_cotisations_compte: vCot,
+          montant_cotisations_attendu: att.cotisations ?? 0,
+          montant_cotisations_compte: null,
           montant_amendes_attendu: att.amendes,
-          montant_amendes_compte: vAm,
+          montant_amendes_compte: null,
+          montant_especes_attendu: att.especes,
+          montant_especes_compte: vEsp,
+          montant_mobile_attendu: att.mobile,
+          montant_mobile_compte: vMob,
           commentaire: commentaire.trim() || null,
           created_at: new Date().toISOString(),
         },
@@ -76,8 +83,8 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
       { message: 'Comptage enregistré 💰 (il est noté au journal)' },
     );
     if (ok) {
-      setCot('');
-      setAm('');
+      setEsp('');
+      setMob('');
       setCommentaire('');
       onFermer();
     }
@@ -85,37 +92,63 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
 
   return (
     <Panneau ouvert={ouvert} onFermer={onFermer} titre="💵 Compter l'argent">
-      <p className="texte-doux petit">Compte les billets et les pièces, écris le total : l'appli le compare à ce qui a été coché « payé ».</p>
+      <p className="texte-doux petit">Compte les billets, puis regarde l'historique des transferts (Wave, Orange Money…) : l'appli compare avec ce qui a été coché.</p>
 
       <div className="carte douce">
         <div className="comptage-ligne">
-          <span>Cotisations cochées « payé »</span>
-          <b>{fcfa(att.cotisations, 'montant à fixer')}</b>
+          <span>💵 Espèces attendues</span>
+          <b>{fcfa(att.especes)}</b>
         </div>
         <div className="texte-doux petit">
-          {payees.length} / {cag.cotisantes.length} personnes
-          {att.prevu !== null && ` · ${fcfa(att.prevu)} si tout le monde cotise`}
+          Cotisations {fcfa(att.cotisationsEspeces)}
+          {att.amendesEspeces > 0 && ` + amendes ${fcfa(att.amendesEspeces)}`}
         </div>
-        <Champ label="Argent des cotisations compté (FCFA)">
-          <input className="input input-gros" inputMode="numeric" value={cot} onChange={saisie(setCot)} placeholder="Ex. 25 000" />
+        <Champ label="Billets et pièces comptés (FCFA)">
+          <input className="input input-gros" inputMode="numeric" value={esp} onChange={saisie(setEsp)} placeholder="Ex. 25 000" />
         </Champ>
-        <Verdict attendu={cotAtt} compte={vCot} quoi="cotisations" />
+        <Verdict attendu={att.especes} compte={vEsp} quoi="especes" />
       </div>
 
       <div className="carte douce" style={{ marginTop: 10 }}>
         <div className="comptage-ligne">
-          <span>Amendes réglées ce jour-là</span>
-          <b>{fcfa(att.amendes)}</b>
+          <span>📱 Mobile money attendu</span>
+          <b>{fcfa(att.mobile)}</b>
         </div>
         <div className="texte-doux petit">
-          {att.amendesPayees.length === 0
-            ? 'Aucune amende réglée ce jour-là.'
-            : att.amendesPayees.map((a) => `${nomMembre(data, a.membre_id)} (${fcfa(a.montant)})`).join(' · ')}
+          {viaMobile.length === 0 && att.amendesMobile === 0
+            ? 'Personne n’a été cochée « mobile money ».'
+            : [
+                ...viaMobile.map((m) => `${nomMembre(data, m.id)} (${fcfa(cot(m.id)?.montant ?? cag.montant)})`),
+                ...att.amendesPayees.filter((a) => a.moyen === 'mobile_money').map((a) => `amende ${nomMembre(data, a.membre_id)} (${fcfa(a.montant)})`),
+              ].join(' · ')}
         </div>
-        <Champ label="Argent des amendes compté (FCFA)">
-          <input className="input input-gros" inputMode="numeric" value={am} onChange={saisie(setAm)} placeholder={att.amendes ? 'Ex. 500' : '0'} />
+        <Champ label="Reçu sur le téléphone (FCFA)">
+          <input className="input input-gros" inputMode="numeric" value={mob} onChange={saisie(setMob)} placeholder={att.mobile ? 'Ex. 5 000' : '0'} />
         </Champ>
-        {(att.amendes > 0 || am !== '') && <Verdict attendu={att.amendes} compte={nombre(am)} quoi="amendes" />}
+        {(att.mobile > 0 || mob !== '') && <Verdict attendu={att.mobile} compte={nombre(mob)} quoi="mobile" />}
+      </div>
+
+      <div className="carte douce" style={{ marginTop: 10 }}>
+        <div className="comptage-ligne">
+          <span>🏠 À remettre aux hôtes</span>
+          <b>{fcfa(cag.encaisse)}</b>
+        </div>
+        {cag.parHote.map((h) => (
+          <div className="comptage-ligne" key={h.id}>
+            <span>{nomMembre(data, h.id)}</span>
+            <b className="montant-vert">{fcfa(h.recu)}</b>
+          </div>
+        ))}
+        <div className="texte-doux petit">Les amendes restent dans la caisse de la famille.</div>
+        {cag.dispenses.length > 0 && (
+          <ul className="petit texte-doux" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {cag.dispenses.map((d) => (
+              <li key={d.pour + d.de}>
+                ↔️ {nomMembre(data, d.pour)} ne cotise pas pour {nomMembre(data, d.de)} : au tour n°{d.tour.numero}, {nomMembre(data, d.de)} n'avait pas cotisé pour elle.
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <details className="comptage-details">
@@ -123,20 +156,26 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
           Qui a payé, qui n'a pas payé <Pastille ton="peche">{nonPayees.length} pas encore</Pastille>
         </summary>
         <div className="liste" style={{ marginTop: 8 }}>
-          {payees.map((m) => (
-            <div className="ligne" key={m.id}>
-              <Avatar membre={m} taille={30} />
-              <div className="corps nom">{m.nom}</div>
-              <div className="droite montant-vert">
-                ✓ {fcfa(data.cotisations.find((c) => c.tour_id === tour.id && c.membre_id === m.id)?.montant ?? cag.montant)}
+          {payees.map((m) => {
+            const c = cot(m.id)!;
+            return (
+              <div className="ligne" key={m.id}>
+                <Avatar membre={m} taille={30} />
+                <div className="corps">
+                  <div className="nom">{m.nom}</div>
+                  {c.pour_hote && <div className="texte-doux petit">seulement pour {nomMembre(data, c.pour_hote)}</div>}
+                </div>
+                <div className="droite montant-vert">
+                  {icone(c.moyen)} {fcfa(c.montant ?? cag.montant)}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {nonPayees.map((m) => (
             <div className="ligne" key={m.id}>
               <Avatar membre={m} taille={30} />
               <div className="corps nom">{m.nom}</div>
-              <div className="droite montant-corail">pas encore</div>
+              <div className="droite montant-corail">pas encore · {fcfa(attenduDe(data, tour, m.id))}</div>
             </div>
           ))}
         </div>
@@ -147,7 +186,7 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
           <Champ label="Commentaire (facultatif)">
             <input className="input" value={commentaire} onChange={(e) => setCommentaire(e.target.value)} placeholder="Ex. Awa paiera demain" />
           </Champ>
-          <button className="btn btn-primaire btn-large" disabled={vCot === null || vAm === null} onClick={enregistrer}>
+          <button className="btn btn-primaire btn-large" disabled={vEsp === null || vMob === null} onClick={enregistrer}>
             Enregistrer ce comptage
           </button>
         </>
@@ -157,18 +196,16 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
         <div className="liste" style={{ marginTop: 14 }}>
           <h3>Comptages déjà faits pour ce tour</h3>
           {anciens.map((c) => {
-            const { ecart, verdict } = ecartComptage(
-              c.montant_cotisations_attendu + c.montant_amendes_attendu,
-              c.montant_cotisations_compte + c.montant_amendes_compte,
-            );
+            const t = totauxComptage(c);
+            const { ecart, verdict } = ecartComptage(t.attendu, t.compte);
             return (
               <div className="ligne" key={c.id}>
                 <div className="corps">
                   <div className="nom">
-                    {fcfa(c.montant_cotisations_compte + c.montant_amendes_compte)} comptés sur{' '}
-                    {fcfa(c.montant_cotisations_attendu + c.montant_amendes_attendu)}
+                    {fcfa(t.compte)} comptés sur {fcfa(t.attendu)}
                   </div>
                   <div className="texte-doux petit">
+                    {c.montant_especes_compte !== null && c.montant_especes_compte !== undefined && `💵 ${fcfa(c.montant_especes_compte)} · 📱 ${fcfa(c.montant_mobile_compte)} · `}
                     {heureDe(c.created_at)} · {nomCompte(data, c.saisie_par) || 'trésorerie'}
                     {c.commentaire ? ` · « ${c.commentaire} »` : ''}
                   </div>

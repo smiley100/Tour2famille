@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amendeRetard, analyseAbsences, attenduSeance, cagnotte, cotisationsDues, ecartComptage, infoCycle, tirerBinome } from './rules';
+import { amendeRetard, analyseAbsences, attenduDe, attenduSeance, cagnotte, caisseOuverte, cotisationsDues, dispenses, ecartComptage, infoCycle, reciprocites, tirerBinome } from './rules';
 import { applyOp, terminerTour } from '../data/apply';
 import { fcfa, dateLongue } from './format';
 import { peutEcrire } from './perms';
@@ -101,8 +101,10 @@ describe('cotisations (4.4)', () => {
     const c = cagnotte(d, d.tours[0]);
     expect(c.cotisantes).toHaveLength(3);
     expect(c.prevu).toBe(7500);
-    expect(c.partHote).toBe(3750);
-    expect(c.partEncaissee).toBe(0); // personne n'a encore versé : les hôtes ne reçoivent que ce qui est encaissé
+    expect(c.parHote).toEqual([
+      { id: 'a', prevu: 3750, recu: 0 }, // personne n'a encore versé : les hôtes ne reçoivent que ce qui est encaissé
+      { id: 'b', prevu: 3750, recu: 0 },
+    ]);
     expect(cotisationsDues(d)).toHaveLength(3);
   });
   it('garde le montant en vigueur à la date du tour', () => {
@@ -181,17 +183,90 @@ describe('comptage de la caisse', () => {
     const t = d.tours[0];
     const membres = cagnotte(d, t).cotisantes;
     d.cotisations.push(
-      { tour_id: t.id, membre_id: membres[0].id, montant: 2500, payee: true, date_paiement: t.date + 'T14:00:00.000Z', saisie_par: null },
-      { tour_id: t.id, membre_id: membres[1].id, montant: 2500, payee: true, date_paiement: t.date + 'T14:05:00.000Z', saisie_par: null },
+      { tour_id: t.id, membre_id: membres[0].id, montant: 2500, payee: true, date_paiement: t.date + 'T14:00:00.000Z', saisie_par: null, pour_hote: null, moyen: 'especes' },
+      { tour_id: t.id, membre_id: membres[1].id, montant: 2500, payee: true, date_paiement: t.date + 'T14:05:00.000Z', saisie_par: null, pour_hote: null, moyen: 'mobile_money' },
     );
     d.amendes.push(
-      { id: 'a1', membre_id: membres[0].id, tour_id: t.id, type: 'retard', montant: 250, motif: '', payee: true, date_paiement: t.date + 'T15:00:00.000Z', annulee: false, motif_annulation: null, saisie_par: null, created_at: '' },
-      { id: 'a2', membre_id: membres[1].id, tour_id: null, type: 'autre', montant: 500, motif: '', payee: true, date_paiement: '2020-01-01T10:00:00.000Z', annulee: false, motif_annulation: null, saisie_par: null, created_at: '' },
+      { id: 'a1', membre_id: membres[0].id, tour_id: t.id, type: 'retard', montant: 250, motif: '', payee: true, date_paiement: t.date + 'T15:00:00.000Z', annulee: false, motif_annulation: null, saisie_par: null, created_at: '', moyen: 'mobile_money' },
+      { id: 'a2', membre_id: membres[1].id, tour_id: null, type: 'autre', montant: 500, motif: '', payee: true, date_paiement: '2020-01-01T10:00:00.000Z', annulee: false, motif_annulation: null, saisie_par: null, created_at: '', moyen: null },
     );
     const att = attenduSeance(d, t);
     expect(att).toMatchObject({ cotisations: 5000, amendes: 250, prevu: 7500 });
+    // en main : la cotisation en espèces ; sur le téléphone : la cotisation et l'amende par mobile money
+    expect(att).toMatchObject({ especes: 2500, mobile: 2750, cotisationsEspeces: 2500, cotisationsMobile: 2500, amendesMobile: 250, amendesEspeces: 0 });
     expect(ecartComptage(5000, 5000).verdict).toBe('ok');
     expect(ecartComptage(5000, 4000)).toEqual({ ecart: -1000, verdict: 'manque' });
     expect(ecartComptage(250, 750)).toEqual({ ecart: 500, verdict: 'surplus' });
+  });
+});
+
+describe('réciprocité : « elle n’a pas cotisé pour moi, je ne cotise pas pour elle »', () => {
+  // L'exemple de la famille : au tour de Fatou & Bineta, Alimatou ne cotise que pour Bineta.
+  const noms = ['fatou', 'bineta', 'alimatou', 'awa', 'khady'];
+  const cot = (t: string, m: string, montant: number, pour_hote: string | null = null) => ({ tour_id: t, membre_id: m, montant, payee: true, date_paiement: '', saisie_par: null, pour_hote, moyen: 'especes' as const });
+  const base = (): Data => ({
+    ...EMPTY_DATA,
+    membres: noms.map(membre),
+    tours: [tour('t1', 1, '2027-01-10', 'fatou', 'bineta'), tour('t2', 2, '2027-02-14', 'alimatou', 'awa'), tour('t3', 3, '2027-03-14', 'khady', 'fatou', 'a_venir'), tour('t4', 4, '2027-04-11', 'alimatou', 'khady', 'a_venir')],
+    // tout le monde était là aux deux premiers tours (terminés)
+    presences: ['t1', 't2'].flatMap((tid) => noms.map((m) => ({ tour_id: tid, membre_id: m, statut: 'presente' as const, heure_arrivee: '12:50', updated_at: '' }))),
+    reglages: { ...R, montant_cotisation: 2500 },
+    cotisations: [cot('t1', 'alimatou', 1250, 'bineta'), cot('t1', 'awa', 2500), cot('t1', 'khady', 2500)],
+  });
+  const t = (d: Data, id: string) => d.tours.find((x) => x.id === id)!;
+
+  it('chaque cotisation est partagée à parts égales ; celle qui ne cotise que pour une hôte ne crée pas de dette', () => {
+    const d = base();
+    const c = cagnotte(d, t(d, 't1'));
+    expect(c.parHote).toEqual([
+      { id: 'fatou', prevu: 2500, recu: 2500 },
+      { id: 'bineta', prevu: 3750, recu: 3750 },
+    ]);
+    expect([c.encaisse, c.manque, c.complete]).toEqual([6250, 0, true]);
+    expect(cotisationsDues(d).filter((x) => x.tour.id === 't1')).toEqual([]);
+  });
+
+  it('au tour d’Alimatou, Fatou ne cotise pas pour elle (seulement pour l’autre hôte)', () => {
+    const d = base();
+    const t2 = t(d, 't2');
+    expect(dispenses(d, t2, 'fatou').map((x) => [x.de, x.pour, x.tour.numero])).toEqual([['alimatou', 'fatou', 1]]);
+    expect(attenduDe(d, t2, 'fatou')).toBe(1250);
+    expect(attenduDe(d, t2, 'bineta')).toBe(2500);
+    const c = cagnotte(d, t2);
+    expect(c.parHote.map((h) => [h.id, h.prevu])).toEqual([
+      ['alimatou', 2500], // bineta et khady
+      ['awa', 3750], // bineta, khady et fatou
+    ]);
+    // Fatou n'a rien payé au tour n°2 : elle ne doit que la part d'Awa
+    const d2 = { ...d, tours: d.tours.map((x) => (x.id === 't2' ? x : x)), cotisations: [...d.cotisations, cot('t2', 'bineta', 2500), cot('t2', 'khady', 2500)] };
+    expect(cotisationsDues(d2).find((x) => x.membre_id === 'fatou' && x.tour.id === 't2')?.montant).toBe(1250);
+  });
+
+  it('la réciprocité ne sert qu’une fois, et ne relance pas l’histoire en sens inverse', () => {
+    const d = { ...base(), cotisations: [...base().cotisations, cot('t2', 'fatou', 1250, 'awa'), cot('t2', 'bineta', 2500), cot('t2', 'khady', 2500)] };
+    // Fatou a fait la réciprocité : plus rien en cours (pas de « dette » inverse d'Alimatou)
+    expect([...reciprocites(d).values()]).toEqual([]);
+    // au tour suivant d'Alimatou (n°4), Fatou cotise normalement pour elle
+    expect(dispenses(d, t(d, 't4'), 'fatou')).toEqual([]);
+    expect(attenduDe(d, t(d, 't4'), 'fatou')).toBe(2500);
+  });
+
+  it('si la dispensée paie quand même, la réciprocité est consommée aussi', () => {
+    const d = { ...base(), cotisations: [...base().cotisations, cot('t2', 'fatou', 2500)] };
+    expect([...reciprocites(d).values()]).toEqual([]);
+  });
+
+  it('une nouvelle « non-cotisation » pendant le tour de la dispense crée une nouvelle réciprocité', () => {
+    // au tour d'Alimatou & Awa, Bineta ne cotise que pour Awa : au prochain tour de Bineta, Alimatou sera dispensée pour elle
+    const d = { ...base(), cotisations: [...base().cotisations, cot('t2', 'bineta', 1250, 'awa')] };
+    const r = [...reciprocites(d).values()].map((x) => [x.de, x.pour]);
+    expect(r).toEqual([['bineta', 'alimatou']]);
+  });
+
+  it('la caisse ne s’ouvre que le jour J', () => {
+    const t1 = tour('t1', 1, '2027-01-10', 'a', 'b', 'a_venir');
+    expect(caisseOuverte(t1, '2027-01-09')).toBe(false);
+    expect(caisseOuverte(t1, '2027-01-10')).toBe(true);
+    expect(caisseOuverte(t1, '2027-01-11')).toBe(true); // les retardataires paient après
   });
 });

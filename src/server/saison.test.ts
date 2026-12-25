@@ -1,8 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { traiter, type Reponse } from './core';
 import { etatVide, stockageMemoire } from './memoire';
-import { analyseAbsences, attenduSeance, cagnotte, cotisationsDues, soldeMembre } from '../lib/rules';
+import { analyseAbsences, attenduDe, attenduSeance, cagnotte, cotisationsDues, dispenses, soldeMembre } from '../lib/rules';
 import { problemes } from '../lib/coherence';
+
+// Les dates des tours de test sont en 2027 : on se place au milieu de la saison (le temps continue de passer)
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2027-06-01T12:00:00Z'));
+});
+afterAll(() => vi.useRealTimers());
 
 /**
  * Une saison entière, comme dans la vraie vie, en passant par le gardien (serveur) avec les vrais rôles.
@@ -73,7 +80,11 @@ describe('une saison complète', () => {
     expect(ecrire(f.sec, cotise('t1', 'm7'))[0]).toBeTruthy();
     const t1 = () => etat.data.tours.find((t) => t.id === 't1')!;
     const c = cagnotte(etat.data, t1());
-    expect([c.prevu, c.encaisse, c.manque, c.partHote, c.partEncaissee]).toEqual([15000, 10000, 5000, 7500, 5000]);
+    expect([c.prevu, c.encaisse, c.manque]).toEqual([15000, 10000, 5000]);
+    expect(c.parHote.map((h) => [h.id, h.prevu, h.recu])).toEqual([
+      ['m1', 7500, 5000],
+      ['m2', 7500, 5000],
+    ]);
     // l'amende de m5 est payée le jour même
     const am5 = etat.data.amendes.find((a) => a.membre_id === 'm5' && a.type === 'retard')!;
     ok(f.tres, { kind: 'update', table: 'amendes', key: { id: am5.id }, patch: { payee: true, date_paiement: '2027-01-10T15:00:00.000Z' } });
@@ -133,6 +144,35 @@ describe('une saison complète', () => {
     expect(ecrire(f.pres, tour('t9', 9, '2027-05-09', 'm3', 'm3'))[0]).toMatch(/même personne/);
     expect(ecrire(f.sec, { kind: 'update', table: 'membres', key: { id: 'm8' }, patch: { nom: '' } })[0]).toBeTruthy();
     expect(ecrire(f.sec, { kind: 'insert', table: 'membres', row: { id: 'n1', nom: 'awa', date_entree: '2027-01-01' } })[0]).toMatch(/déjà une membre/);
+
+    // --- Le jour J : rien ne s'ouvre avant (on est le 1er juin 2027)
+    ok(f.pres, tour('t8', 8, '2027-07-04', 'm3', 'm5'));
+    expect(ecrire(f.sec, { kind: 'rpc', fn: 'commencer_seance', args: { p_tour: 't8' } })[0]).toMatch(/s'ouvrent le jour du tour/);
+    expect(ecrire(f.sec, arrivee('t8', 'm1', '12:50'))[0]).toMatch(/jour du tour/);
+    expect(ecrire(f.tres, cotise('t8', 'm1'))[0]).toMatch(/jour du tour/);
+    expect(etat.data.tours.find((t) => t.id === 't8')!.statut).toBe('a_venir');
+
+    // --- Espèces, mobile money et réciprocité, en passant par le serveur
+    ok(f.pres, tour('t6', 6, '2027-05-02', 'm5', 'm6'));
+    ok(f.sec, { kind: 'rpc', fn: 'commencer_seance', args: { p_tour: 't6' } });
+    const paie = (t: string, m: string, montant: number, pour_hote: string | null, moyen: string) => ({
+      kind: 'upsert',
+      table: 'cotisations',
+      row: { tour_id: t, membre_id: m, montant, payee: true, pour_hote, moyen, date_paiement: '2027-05-02T14:00:00.000Z' },
+    });
+    // m3 ne cotise que pour m5 (et pas pour m6), par Wave
+    ok(f.tres, paie('t6', 'm3', 1500, 'm5', 'mobile_money'), paie('t6', 'm4', 3000, null, 'especes'));
+    expect(ecrire(f.tres, paie('t6', 'm1', 1500, 'm8', 'especes'))[0]).toMatch(/ne reçoit pas le tour/);
+    expect(ecrire(f.tres, paie('t6', 'm1', 3000, null, 'cheque'))[0]).toBeTruthy();
+    const t6 = () => etat.data.tours.find((t) => t.id === 't6')!;
+    expect(cagnotte(etat.data, t6()).parHote.map((h) => [h.id, h.recu])).toEqual([['m5', 3000], ['m6', 1500]]);
+    expect(attenduSeance(etat.data, t6())).toMatchObject({ especes: 3000, mobile: 1500 });
+    ok(f.sec, { kind: 'rpc', fn: 'terminer_tour', args: { p_tour: 't6' } });
+    // au prochain tour de m3, m6 ne cotise que pour l'autre hôte (la cotisation est passée à 3 000 : la moitié)
+    ok(f.pres, tour('t7', 7, '2027-05-16', 'm3', 'm1'));
+    const t7 = () => etat.data.tours.find((t) => t.id === 't7')!;
+    expect(attenduDe(etat.data, t7(), 'm6')).toBe(1500);
+    expect(dispenses(etat.data, t7(), 'm6').map((d) => d.de)).toEqual(['m3']);
 
     // À la fin : rien d'incohérent, rien d'effacé, tout est au journal
     expect(problemes(etat.data)).toEqual([]);

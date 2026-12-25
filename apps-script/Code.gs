@@ -66,6 +66,7 @@ var TDF = (() => {
     const parId = new Map(data.membres.map((m) => [m.id, m]));
     if (tour.statut === "termine") {
       const ids = new Set(data.presences.filter((p) => p.tour_id === tour.id && p.statut).map((p) => p.membre_id));
+      for (const c of data.cotisations) if (c.tour_id === tour.id && c.payee) ids.add(c.membre_id);
       for (const h of [tour.hote_1, tour.hote_2]) if (h) ids.add(h);
       return trierMembres([...ids].map((id) => parId.get(id)).filter((m) => !!m));
     }
@@ -208,17 +209,17 @@ var TDF = (() => {
   function defaults(table, ctx) {
     switch (table) {
       case "amendes":
-        return { payee: false, annulee: false, date_paiement: null, motif_annulation: null, tour_id: null, saisie_par: ctx.compteId, created_at: ctx.now };
+        return { payee: false, annulee: false, date_paiement: null, motif_annulation: null, tour_id: null, saisie_par: ctx.compteId, created_at: ctx.now, moyen: null };
       case "demandes":
         return { statut: "en_attente", decidee_par: null, date_decision: null, commentaire: null, tours: [], created_at: ctx.now };
       case "cotisations":
-        return { saisie_par: ctx.compteId, date_paiement: null };
+        return { saisie_par: ctx.compteId, date_paiement: null, pour_hote: null, moyen: null };
       case "presences":
         return { heure_arrivee: null, updated_at: ctx.now };
       case "annonces":
         return { archivee: false, created_at: ctx.now };
       case "comptages":
-        return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now };
+        return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now, montant_especes_attendu: null, montant_especes_compte: null, montant_mobile_attendu: null, montant_mobile_compte: null };
       case "membres":
         return { active: true, date_sortie: null, created_at: ctx.now };
       case "tours":
@@ -273,7 +274,8 @@ var TDF = (() => {
         annulee: false,
         motif_annulation: null,
         saisie_par: ctx.compteId,
-        created_at: ctx.now
+        created_at: ctx.now,
+        moyen: null
       };
       amendes.push(a);
     }
@@ -517,6 +519,7 @@ var TDF = (() => {
     const r = d.reglages;
     if (r.heure_limite <= r.heure_debut) p("reglages-heures", "L’heure limite doit être après l’heure de début.");
     if (r.amende_retard_2 < r.amende_retard_1) p("reglages-retard", "L’amende après l’heure limite doit être au moins égale à la première.");
+    if (r.montant_cotisation !== null && r.montant_cotisation % 2 !== 0) p("reglages-pair", "La cotisation est partagée en deux parts égales entre les hôtes : choisis un montant pair (par ex. 2 500 ou 3 000).");
     return res;
   }
   var SUITE = {
@@ -525,11 +528,15 @@ var TDF = (() => {
     termine: ["termine"],
     annule: ["annule"]
   };
-  function transitionsInterdites(avant, apres) {
+  function transitionsInterdites(avant, apres, aujourdhui) {
+    var _a;
     const res = [];
     const toursAvant = new Map(avant.tours.map((t) => [t.id, t]));
+    const avantJourJ = (t) => !!aujourdhui && t.date > aujourdhui;
+    const jourJ = (t) => ({ cle: `jour-j:${t.id}`, message: `La séance et la caisse du tour n°${t.numero} s'ouvrent le jour du tour (${t.date.split("-").reverse().join("/")}).` });
     for (const t of apres.tours) {
       const a = toursAvant.get(t.id);
+      if (a && a.statut === "a_venir" && t.statut !== "a_venir" && t.statut !== "annule" && avantJourJ(t)) res.push(jourJ(t));
       if (a && !SUITE[a.statut].includes(t.statut)) {
         res.push({
           cle: `tour-statut:${t.id}`,
@@ -556,14 +563,15 @@ var TDF = (() => {
     }
     const toursApres = new Map(apres.tours.map((t) => [t.id, t]));
     const nom = (id) => {
-      var _a, _b;
-      return (_b = (_a = apres.membres.find((m) => m.id === id)) == null ? void 0 : _a.nom) != null ? _b : "cette personne";
+      var _a2, _b;
+      return (_b = (_a2 = apres.membres.find((m) => m.id === id)) == null ? void 0 : _a2.nom) != null ? _b : "cette personne";
     };
     const presAvant = new Map(avant.presences.map((x) => [`${x.tour_id}/${x.membre_id}`, JSON.stringify(x)]));
     for (const x of apres.presences) {
       if (presAvant.get(`${x.tour_id}/${x.membre_id}`) === JSON.stringify(x)) continue;
       const t = toursApres.get(x.tour_id);
       if (!t) continue;
+      if (avantJourJ(t)) res.push(jourJ(t));
       if (t.statut === "annule") res.push({ cle: `presence-annule:${t.id}`, message: `Le tour n°${t.numero} est annulé : on n'y note plus de présence.` });
       if (x.statut === "absente" && estHote(t, x.membre_id)) res.push({ cle: `presence-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne peut pas être notée absente.` });
     }
@@ -573,6 +581,14 @@ var TDF = (() => {
       const t = toursApres.get(x.tour_id);
       if (!t) continue;
       if (t.statut === "annule") res.push({ cle: `cot-annule:${t.id}`, message: `Le tour n°${t.numero} est annulé : on n'y encaisse plus de cotisation.` });
+      if (avantJourJ(t)) res.push(jourJ(t));
+      if (x.pour_hote && !estHote(t, x.pour_hote)) res.push({ cle: `cot-pour:${t.id}`, message: `${nom(x.pour_hote)} ne reçoit pas le tour n°${t.numero} : on ne peut pas cotiser « seulement pour elle ».` });
+      const m = (_a = t.montant_cotisation_applique) != null ? _a : apres.reglages.montant_cotisation;
+      const nb = [t.hote_1, t.hote_2].filter(Boolean).length || 1;
+      const attendu = m === null ? null : x.pour_hote ? m / nb : m;
+      if (attendu !== null && x.montant !== null && x.montant !== attendu)
+        res.push({ cle: `cot-montant:${t.id}`, message: `La cotisation du tour n°${t.numero} est de ${m} FCFA (${m / nb} pour chaque hôte) : ${x.montant} ne correspond pas.` });
+      if (x.moyen && x.moyen !== "especes" && x.moyen !== "mobile_money") res.push({ cle: `cot-moyen:${t.id}`, message: "Moyen de paiement inconnu." });
       if (estHote(t, x.membre_id)) res.push({ cle: `cot-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne cotise pas, elle reçoit.` });
     }
     const comptesAvant = new Map(avant.comptes.map((c) => [c.id, c]));
@@ -582,12 +598,12 @@ var TDF = (() => {
     }
     return res;
   }
-  function cassePar(avant, apres) {
+  function cassePar(avant, apres, aujourdhui) {
     var _a, _b;
     const deja = new Set(problemes(avant).map((x) => x.cle));
     const nouveau = problemes(apres).find((x) => !deja.has(x.cle));
     if (nouveau) return nouveau.message;
-    return (_b = (_a = transitionsInterdites(avant, apres)[0]) == null ? void 0 : _a.message) != null ? _b : null;
+    return (_b = (_a = transitionsInterdites(avant, apres, aujourdhui)[0]) == null ? void 0 : _a.message) != null ? _b : null;
   }
 
   // src/server/schema.ts
@@ -610,7 +626,7 @@ var TDF = (() => {
       ["created_at", "s"]
     ],
     presences: [["tour_id", "s"], ["membre_id", "s"], ["statut", "s"], ["heure_arrivee", "s"], ["updated_at", "s"]],
-    cotisations: [["tour_id", "s"], ["membre_id", "s"], ["montant", "n"], ["payee", "b"], ["date_paiement", "s"], ["saisie_par", "s"]],
+    cotisations: [["tour_id", "s"], ["membre_id", "s"], ["montant", "n"], ["payee", "b"], ["date_paiement", "s"], ["saisie_par", "s"], ["pour_hote", "s"], ["moyen", "s"]],
     amendes: [
       ["id", "s"],
       ["membre_id", "s"],
@@ -623,7 +639,8 @@ var TDF = (() => {
       ["annulee", "b"],
       ["motif_annulation", "s"],
       ["saisie_par", "s"],
-      ["created_at", "s"]
+      ["created_at", "s"],
+      ["moyen", "s"]
     ],
     demandes: [
       ["id", "s"],
@@ -647,7 +664,11 @@ var TDF = (() => {
       ["montant_amendes_compte", "n"],
       ["commentaire", "s"],
       ["saisie_par", "s"],
-      ["created_at", "s"]
+      ["created_at", "s"],
+      ["montant_especes_attendu", "n"],
+      ["montant_especes_compte", "n"],
+      ["montant_mobile_attendu", "n"],
+      ["montant_mobile_compte", "n"]
     ],
     reglages: [["id", "n"], ["heure_debut", "s"], ["heure_limite", "s"], ["amende_retard_1", "n"], ["amende_retard_2", "n"], ["montant_cotisation", "n"], ["amende_absences", "n"]]
   };
@@ -656,6 +677,8 @@ var TDF = (() => {
   var CODES_COLS = ["compte_id", "telephone", "sel", "hash", "created_at", "email", "question", "reponse"];
   var ENUMS = {
     "presences.statut": ["presente", "absente", null],
+    "cotisations.moyen": ["especes", "mobile_money", null],
+    "amendes.moyen": ["especes", "mobile_money", null],
     "tours.statut": ["a_venir", "en_cours", "termine", "annule"],
     "amendes.type": ["retard", "absences", "autre"],
     "demandes.type": ["permission", "autre"],
@@ -672,7 +695,7 @@ var TDF = (() => {
     amendes: ["membre_id", "type"],
     demandes: ["membre_id"],
     annonces: ["texte"],
-    comptages: ["tour_id", "montant_cotisations_compte", "montant_amendes_compte"]
+    comptages: ["tour_id", "montant_especes_compte", "montant_mobile_compte"]
   };
   function convertir(v, t) {
     if (t === "b") return v === true || v === "oui" || v === "TRUE" || v === "true" || v === 1;
@@ -1236,7 +1259,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
       }
       if (op.kind === "update" && op.table === "comptes" && !compte.est_admin) delete op.patch.telephone;
       const suivant = applyOp(data, op, ctx);
-      const casse = cassePar(data, suivant);
+      const casse = cassePar(data, suivant, ctx.now.slice(0, 10));
       if (casse) {
         resultats.push(casse);
         continue;

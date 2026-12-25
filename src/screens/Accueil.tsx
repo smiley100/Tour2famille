@@ -398,7 +398,7 @@ function ProchainTour({ tour, onTirage }: { tour: Tour | null; onTirage: () => v
             <span>cagnotte prévue</span>
           </div>
           <div className="chiffre">
-            <b>{fcfa(c.partHote)}</b>
+            <b>{c.egal ? fcfa(c.parHote[0]?.prevu ?? null) : c.parHote.map((h) => fcfa(h.prevu)).join(' / ')}</b>
             <span>pour chaque hôte</span>
           </div>
         </div>

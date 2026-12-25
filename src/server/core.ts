@@ -545,7 +545,7 @@ function ecrire(st: Stockage, r: Row): Reponse {
     if (op.kind === 'update' && op.table === 'comptes' && !compte.est_admin) delete op.patch.telephone;
     const suivant = applyOp(data, op, ctx);
     // Les règles de cohérence (coherence.ts) : rien ne doit les casser, quel que soit le chemin
-    const casse = cassePar(data, suivant);
+    const casse = cassePar(data, suivant, ctx.now.slice(0, 10)); // date du serveur, heure du Sénégal (UTC)
     if (casse) {
       resultats.push(casse);
       continue;

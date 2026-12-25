@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { posteComplet, type Data, type JournalEntry } from './types';
-import { nomMembre } from './rules';
+import { nomMembre, totauxComptage } from './rules';
 
 type Cell = string | number | boolean | null | undefined;
 interface Sheet {
@@ -42,6 +42,8 @@ function sheetXml(rows: Cell[][]): string {
 }
 
 /** Fabrique un vrai fichier Excel (.xlsx) sans dépendance lourde. */
+const moyen = (m: string | null | undefined) => (m === 'mobile_money' ? 'Mobile money' : m === 'especes' ? 'Espèces' : '');
+
 export function xlsx(sheets: Sheet[]): Uint8Array {
   const files: Record<string, Uint8Array> = {
     '[Content_Types].xml': strToU8(
@@ -94,13 +96,16 @@ export function classeur(data: Data, journal: JournalEntry[]): Sheet[] {
     },
     {
       name: 'Cotisations',
-      rows: [['Tour', 'Membre', 'Montant', 'Payée', 'Date de paiement'], ...data.cotisations.map((c) => [nt(c.tour_id), nm(c.membre_id), c.montant, c.payee, c.date_paiement])],
+      rows: [
+        ['Tour', 'Membre', 'Montant', 'Payée', 'Date de paiement', 'Pour', 'Moyen'],
+        ...data.cotisations.map((c) => [nt(c.tour_id), nm(c.membre_id), c.montant, c.payee, c.date_paiement, c.pour_hote ? `seulement ${nm(c.pour_hote)}` : 'les deux hôtes', moyen(c.moyen)]),
+      ],
     },
     {
       name: 'Amendes',
       rows: [
-        ['Date', 'Membre', 'Tour', 'Type', 'Montant', 'Motif', 'Payée', 'Date de paiement', 'Annulée', "Motif d'annulation"],
-        ...data.amendes.map((a) => [a.created_at, nm(a.membre_id), nt(a.tour_id), a.type, a.montant, a.motif, a.payee, a.date_paiement, a.annulee, a.motif_annulation]),
+        ['Date', 'Membre', 'Tour', 'Type', 'Montant', 'Motif', 'Payée', 'Date de paiement', 'Moyen', 'Annulée', "Motif d'annulation"],
+        ...data.amendes.map((a) => [a.created_at, nm(a.membre_id), nt(a.tour_id), a.type, a.montant, a.motif, a.payee, a.date_paiement, a.payee ? moyen(a.moyen) : '', a.annulee, a.motif_annulation]),
       ],
     },
     {
@@ -113,10 +118,10 @@ export function classeur(data: Data, journal: JournalEntry[]): Sheet[] {
     {
       name: 'Comptages caisse',
       rows: [
-        ['Date', 'Tour', 'Cotisations attendues', 'Cotisations comptées', 'Amendes attendues', 'Amendes comptées', 'Écart', 'Commentaire'],
+        ['Date', 'Tour', 'Espèces attendues', 'Espèces comptées', 'Mobile money attendu', 'Mobile money reçu', 'Total attendu', 'Total compté', 'Écart', 'Commentaire'],
         ...(data.comptages ?? []).map((c) => {
-          const ecart = c.montant_cotisations_compte + c.montant_amendes_compte - c.montant_cotisations_attendu - c.montant_amendes_attendu;
-          return [c.created_at, nt(c.tour_id), c.montant_cotisations_attendu, c.montant_cotisations_compte, c.montant_amendes_attendu, c.montant_amendes_compte, ecart, c.commentaire];
+          const t = totauxComptage(c);
+          return [c.created_at, nt(c.tour_id), c.montant_especes_attendu, c.montant_especes_compte, c.montant_mobile_attendu, c.montant_mobile_compte, t.attendu, t.compte, t.compte - t.attendu, c.commentaire];
         }),
       ],
     },
