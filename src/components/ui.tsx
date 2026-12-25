@@ -31,6 +31,9 @@ export function Bloc({
   action,
   children,
   id,
+  repliable = false,
+  ouvertParDefaut = false,
+  nombre,
 }: {
   icone?: string;
   titre: string;
@@ -38,19 +41,59 @@ export function Bloc({
   action?: ReactNode;
   children: ReactNode;
   id?: string;
+  /** Repliée : seul le titre s'affiche (avec le nombre d'éléments) ; on touche pour ouvrir. */
+  repliable?: boolean;
+  ouvertParDefaut?: boolean;
+  nombre?: number;
 }) {
+  const [ouvert, setOuvert] = useState(!repliable || ouvertParDefaut);
+  const titreH2 = (
+    <h2>
+      {icone && <span aria-hidden>{icone}</span>}
+      {titre}
+      {nombre !== undefined && <span className={`compteur-bloc ${nombre > 0 && ton ? 'vif' : ''}`}>{nombre}</span>}
+    </h2>
+  );
   return (
-    <section id={id} className={`carte ${ton === 'rouge' ? 'alerte-rouge' : ton === 'corail' ? 'alerte-corail' : ''}`}>
+    <section id={id} className={`carte ${ton === 'rouge' ? 'alerte-rouge' : ton === 'corail' ? 'alerte-corail' : ''} ${repliable && !ouvert ? 'repliee' : ''}`}>
       <div className="carte-titre">
-        <h2>
-          {icone && <span aria-hidden>{icone}</span>}
-          {titre}
-        </h2>
-        {action}
+        {repliable ? (
+          <button className="bloc-entete" aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)}>
+            {titreH2}
+            <span className="chevron" aria-hidden>
+              ▾
+            </span>
+          </button>
+        ) : (
+          titreH2
+        )}
+        {ouvert && action}
       </div>
-      {children}
+      {ouvert && children}
     </section>
   );
+}
+
+/** Une longue liste n'affiche que ses premiers éléments, avec « Voir les autres ». */
+export function ListeCourte({ limite = 5, children, quoi = '' }: { limite?: number; children: ReactNode[]; quoi?: string }) {
+  const [tout, setTout] = useState(false);
+  const reste = children.length - limite;
+  return (
+    <>
+      {tout || reste <= 0 ? children : children.slice(0, limite)}
+      {reste > 0 && (
+        <button className="lien voir-plus" onClick={() => setTout(!tout)}>
+          {tout ? 'Réduire ▴' : reste === 1 ? 'Voir le reste ▾' : `Voir les ${reste} autres${quoi ? ' ' + quoi : ''} ▾`}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** Recherche par nom, sans tenir compte des accents ni des majuscules. */
+export function correspond(nom: string, q: string): boolean {
+  const n = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return n(nom).includes(n(q.trim()));
 }
 
 export function Vide({ children }: { children: ReactNode }) {

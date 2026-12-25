@@ -3,9 +3,10 @@ import { deciderPhoto, proposerPhoto, useMetaPhotos, usePhoto } from '../data/ph
 import { portraitCarre } from '../lib/image';
 import { photoEnAttente } from '../lib/perms';
 import { fcfa, prenom } from '../lib/format';
-import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
+import { Avatar, Bloc, Champ, ListeCourte, Panneau, Pastille, Vide, correspond } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
+import { BoutonInstaller } from '../components/Installer';
 import { useApp } from '../data/hooks';
 import { backendMode, loadJournal, mutate, setCompteId, setMoi } from '../data/store';
 import { activerSecurite, changerCodeSecret, envoyerCodeActivation, etatSecurite, session } from '../data/sheets';
@@ -23,7 +24,10 @@ export function Famille() {
   const [ajout, setAjout] = useState(false);
   const [edition, setEdition] = useState<Membre | null>(null);
   const [journal, setJournal] = useState(false);
+  const [q, setQ] = useState('');
+  const [voirAnciennes, setVoirAnciennes] = useState(false);
   const actives = trierMembres(data.membres.filter((m) => m.active));
+  const trouvees = actives.filter((m) => correspond(m.nom, q));
   const anciennes = trierMembres(data.membres.filter((m) => !m.active));
   const relie = (id: string) => data.comptes.some((c) => c.membre_id === id);
 
@@ -37,13 +41,14 @@ export function Famille() {
         {droits.admin && <PhotosAValider />}
         {droits.admin && <Validations />}
 
-        <Bloc icone="👑" titre="Le bureau">
+        <Bloc icone="👑" titre="Le bureau" repliable ouvertParDefaut>
           <Contacts details />
         </Bloc>
 
         <Bloc
           icone="🌸"
           titre="Les membres du tour"
+          nombre={actives.length}
           action={
             droits.secretariat && (
               <button className="btn-crayon" onClick={() => setAjout(true)}>
@@ -54,7 +59,9 @@ export function Famille() {
         >
           {actives.length === 0 && <Vide>La liste de la famille est vide. Le secrétariat la remplit une seule fois au départ.</Vide>}
           <div className="liste">
-            {actives.map((m) => (
+            {actives.length > 8 && <input className="input" placeholder="🔍 Chercher un nom" value={q} onChange={(e) => setQ(e.target.value)} />}
+            {q && trouvees.length === 0 && <p className="texte-doux petit">Personne ne s'appelle comme ça dans la liste.</p>}
+            <ListeCourte limite={q ? 50 : 8} quoi="membres">{trouvees.map((m) => (
               <div className="ligne" key={m.id}>
                 <Avatar membre={m} taille={42} />
                 <div className="corps">
@@ -75,12 +82,14 @@ export function Famille() {
                   </button>
                 )}
               </div>
-            ))}
+            ))}</ListeCourte>
           </div>
           {anciennes.length > 0 && (
             <>
-              <h3 style={{ margin: '14px 0 8px' }}>Anciennes membres</h3>
-              <div className="liste">
+              <button className="lien" style={{ marginTop: 12 }} onClick={() => setVoirAnciennes(!voirAnciennes)}>
+                {voirAnciennes ? 'Masquer les anciennes membres ▴' : `Anciennes membres (${anciennes.length}) ▾`}
+              </button>
+              {voirAnciennes && <div className="liste">
                 {anciennes.map((m) => (
                   <div className="ligne" key={m.id} style={{ opacity: 0.7 }}>
                     <Avatar membre={m} taille={36} />
@@ -95,12 +104,17 @@ export function Famille() {
                     )}
                   </div>
                 ))}
-              </div>
+              </div>}
             </>
           )}
         </Bloc>
 
-        <Bloc icone="🗂️" titre="Transparence et sauvegarde">
+        <Bloc icone="📱" titre="Sur ce téléphone" repliable>
+          <BoutonInstaller />
+          <ReglageOuverture />
+        </Bloc>
+
+        <Bloc icone="🗂️" titre="Transparence et sauvegarde" repliable={!droits.admin}>
           <div className="liste">
             {droits.admin && (
               <button className="btn btn-secondaire btn-large" onClick={() => setJournal(true)}>
@@ -261,7 +275,6 @@ function MonCompte() {
       {me && <NouveauCode ouvert={code} onFermer={() => setCode(false)} compteId={me.id} pour="toi" />}
       {me && securite && <DoubleVerification onFermer={() => setSecurite(false)} compteId={me.id} />}
       {data.membres.length === 0 && !me && <p className="texte-doux petit">La liste de la famille est vide : le secrétariat doit d'abord saisir les noms.</p>}
-      <ReglageOuverture />
     </section>
   );
 }

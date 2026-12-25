@@ -1387,3 +1387,82 @@ textarea.input {
   font-weight: 700;
   margin: 12px 0 4px;
 }
+
+/* Sections repliables */
+.bloc-entete {
+  all: unset;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
+  cursor: pointer;
+  min-height: 32px;
+}
+.bloc-entete:focus-visible {
+  outline: 2px solid var(--rose);
+  border-radius: 8px;
+}
+.bloc-entete .chevron {
+  font-size: 1.1rem;
+  color: var(--texte-doux, #8a6b78);
+  transition: transform 0.2s;
+}
+.bloc-entete[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+.carte.repliee {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.carte.repliee .carte-titre {
+  margin-bottom: 0;
+}
+.compteur-bloc {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px 8px;
+  margin-left: 8px;
+  border-radius: 999px;
+  background: var(--rose-soft, #fde4ea);
+  color: var(--rose-dark, #b84866);
+  font-size: 0.85rem;
+  text-align: center;
+  vertical-align: middle;
+}
+.compteur-bloc.vif {
+  background: var(--corail-fonce, #c2412d);
+  color: #fff;
+}
+.voir-plus {
+  margin-top: 6px;
+}
+.sous-titre-accueil {
+  font-size: 1.05rem;
+  margin: 8px 4px 0;
+}
+
+.bandeau-install {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--card, #fff);
+  border: 2px dashed var(--rose-soft);
+  border-radius: 20px;
+  padding: 14px;
+}
+.bandeau-install .gros {
+  font-size: 1.8rem;
+}
+.etapes-install {
+  padding-left: 22px;
+  display: grid;
+  gap: 10px;
+  line-height: 1.45;
+}
+.icone-ios {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--rose-soft);
+}

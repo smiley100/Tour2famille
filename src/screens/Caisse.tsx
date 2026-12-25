@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
+import { Avatar, Bloc, Champ, ListeCourte, Panneau, Pastille, Vide, correspond } from '../components/ui';
 import { EnTete } from '../components/EnTete';
 import { CotisationsNonVersees, DemandesRecentes, HistoriqueAmendes, LigneAmende, libelleTour } from './Accueil';
 import { useApp } from '../data/hooks';
@@ -21,6 +21,7 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
   const [membre, setMembre] = useState<Membre | null>(null);
   const [filtreAmendes, setFiltreAmendes] = useState<'dues' | 'toutes'>('toutes');
   const [annee, setAnnee] = useState<number | null>(null);
+  const [q, setQ] = useState('');
 
   const calc = useMemo(() => {
     const cotDues = cotisationsDues(data);
@@ -95,11 +96,13 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
         {vue === 'membres' && (
           <section className="carte">
             <p className="texte-doux petit" style={{ marginBottom: 10 }}>
-              Touchez un nom pour voir le détail.
+              Celles qui doivent de l'argent sont en premier. Touchez un nom pour voir le détail.
             </p>
             <div className="liste">
-              {calc.soldes
-                .filter((x) => x.m.active || x.s.du > 0 || x.s.paye > 0)
+              {calc.soldes.length > 8 && <input className="input" placeholder="🔍 Chercher un nom" value={q} onChange={(e) => setQ(e.target.value)} />}
+              <ListeCourte limite={q ? 50 : 8} quoi="membres">{calc.soldes
+                .filter((x) => (x.m.active || x.s.du > 0 || x.s.paye > 0) && correspond(x.m.nom, q))
+                .sort((a, b) => Number(b.s.du > 0 || b.s.aFixer > 0) - Number(a.s.du > 0 || a.s.aFixer > 0))
                 .map(({ m, s }) => (
                   <button key={m.id} className="ligne cliquable" onClick={() => setMembre(m)}>
                     <Avatar membre={m} taille={40} />
@@ -118,7 +121,7 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
                       )}
                     </div>
                   </button>
-                ))}
+                ))}</ListeCourte>
             </div>
           </section>
         )}
@@ -139,7 +142,15 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
                   </button>
                 ))}
             </div>
-            {amendes.length === 0 ? <Vide>Aucune amende ici 🌸</Vide> : amendes.map((a) => <LigneAmende key={a.id} a={a} actions={droits.tresorerie && <ActionsAmende a={a} />} />)}
+            {amendes.length === 0 ? (
+              <Vide>Aucune amende ici 🌸</Vide>
+            ) : (
+              <ListeCourte limite={10} quoi="amendes">
+                {amendes.map((a) => (
+                  <LigneAmende key={a.id} a={a} actions={droits.tresorerie && <ActionsAmende a={a} />} />
+                ))}
+              </ListeCourte>
+            )}
           </section>
         )}
 

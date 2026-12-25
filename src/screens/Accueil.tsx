@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { Avatar, Bloc, Champ, Panneau, Pastille, Vide } from '../components/ui';
+import { Avatar, Bloc, Champ, ListeCourte, Panneau, Pastille, Vide } from '../components/ui';
 import { EnTete } from '../components/EnTete';
+import { BandeauInstaller } from '../components/Installer';
 import { Contacts } from '../components/Contacts';
 import { TirageSheet } from './Tirage';
 import { QuiEsTuSheet } from './Bienvenue';
@@ -63,14 +64,35 @@ export function Accueil() {
       />
       <div className="contenu remonte">
         <PhotoFamille />
+        <BandeauInstaller />
         <MaSituation />
         {droits.admin && <RappelPhotos />}
 
         {/* 1. Prochain tour */}
         <ProchainTour tour={prochain} onTirage={() => setTirageOuvert(true)} />
 
+        {/* 2. Annonces : la dernière, en entier */}
+        <Bloc
+          icone="📣"
+          titre="Annonces"
+          action={
+            droits.communication && (
+              <button className="btn-crayon" onClick={() => setAnnonceOuverte(true)}>
+                + Publier
+              </button>
+            )
+          }
+        >
+          <Annonces limite={2} />
+        </Bloc>
+
+        <h2 className="sous-titre-accueil">En un coup d'œil</h2>
+        <p className="texte-doux petit" style={{ margin: '-4px 4px 4px' }}>
+          Touche une rubrique pour l'ouvrir.
+        </p>
+
         {/* 2. À risque d'amende */}
-        <Bloc icone="⚠️" titre="À risque d'amende au prochain tour" ton="rouge" id="risque">
+        <Bloc icone="⚠️" titre="À risque d'amende" ton="rouge" id="risque" repliable nombre={amendesAbsencesDues.length + abs.aRisque.filter((x) => !amendesAbsencesDues.some((c) => c.membre_id === x.membre_id)).length}>
           {amendesAbsencesDues.length === 0 && abs.aRisque.length === 0 ? (
             <Vide>Personne n'est à risque 🎉</Vide>
           ) : (
@@ -126,17 +148,17 @@ export function Accueil() {
         </Bloc>
 
         {/* 3. Cotisations non versées */}
-        <Bloc icone="💸" titre="Cotisations non versées" ton="corail">
+        <Bloc icone="💸" titre="Cotisations non versées" ton="corail" repliable nombre={cotDues.length}>
           <CotisationsNonVersees dues={cotDues} />
         </Bloc>
 
         {/* 4. Amendes non payées */}
-        <Bloc icone="🧾" titre="Amendes non payées" ton="corail">
+        <Bloc icone="🧾" titre="Amendes non payées" ton="corail" repliable nombre={amDues.length}>
           <AmendesNonPayees amendes={amDues} />
         </Bloc>
 
         {/* 5. Règles */}
-        <Bloc icone="📌" titre="Les règles, et ce qui peut arriver au prochain tour">
+        <Bloc icone="📌" titre="Les règles de la tontine" repliable>
           <div className="regles">
             <div className="regle">
               <span className="ico">⏰</span>
@@ -167,35 +189,21 @@ export function Accueil() {
         </Bloc>
 
         {/* 6. Historique des amendes */}
-        <Bloc icone="📜" titre="Historique des amendes">
-          <HistoriqueAmendes limite={10} />
+        <Bloc icone="📜" titre="Historique des amendes" repliable>
+          <HistoriqueAmendes limite={5} />
           <button className="lien" onClick={() => aller('caisse/amendes')}>
             Voir tout l'historique →
           </button>
         </Bloc>
 
         {/* 7. Demandes */}
-        <Bloc icone="📨" titre="Demandes et décisions récentes">
-          <DemandesRecentes limite={6} />
+        <Bloc icone="📨" titre="Demandes et décisions" repliable nombre={data.demandes.filter((d) => d.statut === 'en_attente').length}>
+          <DemandesRecentes limite={5} />
         </Bloc>
 
-        {/* 8. Annonces */}
-        <Bloc
-          icone="📣"
-          titre="Annonces"
-          action={
-            droits.communication && (
-              <button className="btn-crayon" onClick={() => setAnnonceOuverte(true)}>
-                + Publier
-              </button>
-            )
-          }
-        >
-          <Annonces limite={3} />
-        </Bloc>
 
         {/* 9. Contacts */}
-        <Bloc icone="📞" titre="Une erreur ? Contactez le bureau">
+        <Bloc icone="📞" titre="Une erreur ? Appelle le bureau" repliable>
           <p className="texte-doux petit" style={{ marginBottom: 10 }}>
             Si quelque chose vous semble faux, appelez la responsable du poste concerné.
           </p>
@@ -425,7 +433,7 @@ export function CotisationsNonVersees({ dues, membreId }: { dues: CotisationDue[
             <div className="gras" style={{ color: 'var(--corail-fonce)' }}>
               Tour n°{t.numero} · {dateAbregee(t.date)} · il manque {montant === null ? `${items.length} cotisation${items.length > 1 ? 's' : ''} (montant à fixer)` : fcfa(montant * items.length)} pour {binome(data, t)}
             </div>
-            {items.map((d) => (
+            <ListeCourte limite={4} quoi="personnes">{items.map((d) => (
               <div className="ligne" key={d.membre_id}>
                 <Avatar membre={data.membres.find((m) => m.id === d.membre_id)} taille={38} />
                 <div className="corps">
@@ -437,7 +445,7 @@ export function CotisationsNonVersees({ dues, membreId }: { dues: CotisationDue[
                   <Pastille ton="corail">Non versée</Pastille>
                 </div>
               </div>
-            ))}
+            ))}</ListeCourte>
           </div>
         );
       })}
@@ -453,18 +461,20 @@ function AmendesNonPayees({ amendes }: { amendes: Amende[] }) {
   const totaux = [...parPersonne.entries()].sort((a, b) => b[1] - a[1]);
   return (
     <div className="liste">
-      {amendes.map((a) => (
-        <LigneAmende key={a.id} a={a} />
-      ))}
+      <ListeCourte limite={4} quoi="amendes">
+        {amendes.map((a) => (
+          <LigneAmende key={a.id} a={a} />
+        ))}
+      </ListeCourte>
       <div className="separateur" />
       <h3>Total dû par personne</h3>
-      {totaux.map(([id, total]) => (
+      <ListeCourte limite={5} quoi="personnes">{totaux.map(([id, total]) => (
         <div className="ligne" key={id}>
           <Avatar membre={data.membres.find((m) => m.id === id)} taille={36} />
           <div className="corps nom">{nomMembre(data, id)}</div>
           <div className="droite montant-rouge">{fcfa(total)}</div>
         </div>
-      ))}
+      ))}</ListeCourte>
     </div>
   );
 }
@@ -511,9 +521,11 @@ export function HistoriqueAmendes({ limite, membreId }: { limite?: number; membr
   if (liste.length === 0) return <Vide>Aucune amende pour l'instant 🌸</Vide>;
   return (
     <div className="liste">
-      {liste.map((a) => (
-        <LigneAmende key={a.id} a={a} />
-      ))}
+      <ListeCourte limite={limite ?? 5} quoi="amendes">
+        {liste.map((a) => (
+          <LigneAmende key={a.id} a={a} />
+        ))}
+      </ListeCourte>
     </div>
   );
 }
@@ -528,7 +540,7 @@ export function DemandesRecentes({ limite, actions }: { limite?: number; actions
   if (liste.length === 0) return <Vide>Aucune demande pour l'instant.</Vide>;
   return (
     <div className="liste">
-      {liste.map((d) => {
+      <ListeCourte limite={limite ?? 8} quoi="demandes">{liste.map((d) => {
         const s = STATUT_DEMANDE[d.statut];
         return (
           <div className="ligne" key={d.id}>
@@ -550,7 +562,7 @@ export function DemandesRecentes({ limite, actions }: { limite?: number; actions
             <Pastille ton={s.ton}>{s.label}</Pastille>
           </div>
         );
-      })}
+      })}</ListeCourte>
     </div>
   );
 }
