@@ -310,7 +310,7 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
                   </button>
                 ))}
               </div>
-              <span className="aide">L'administratrice validera ton poste. En attendant, tu vois tout comme une membre.</span>
+              <span className="aide">Choisis bien : on ne le demande qu'une fois. L'administratrice validera ton poste ; en attendant, tu vois tout comme une membre.</span>
             </div>
           )}
           {champTel}

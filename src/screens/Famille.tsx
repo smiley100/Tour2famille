@@ -174,9 +174,10 @@ function MonCompte() {
             👑 Je fais partie du bureau
           </button>
         )}
-        {!demo && me && !me.est_admin && (
+        {/* une seule demande de poste : ensuite, seule l'administratrice la change */}
+        {!demo && me && !me.est_admin && !me.poste_demande && !me.poste_valide && (
           <button className="btn btn-secondaire btn-petit" onClick={() => setPoste(true)}>
-            Mon poste
+            Demander un poste
           </button>
         )}
         {!demo && me && (
@@ -184,8 +185,8 @@ function MonCompte() {
             🔒 Changer mon code
           </button>
         )}
-        {!demo && me && (
-          <button className={`btn ${me.est_admin && !sessionCourte ? 'btn-primaire' : 'btn-secondaire'} btn-petit`} onClick={() => setSecurite(true)}>
+        {!demo && me?.est_admin && (
+          <button className={`btn ${!sessionCourte ? 'btn-primaire' : 'btn-secondaire'} btn-petit`} onClick={() => setSecurite(true)}>
             🔐 Double vérification
           </button>
         )}
@@ -207,7 +208,10 @@ function MonCompte() {
       {!demo && <BureauSheet ouvert={bureau} onFermer={() => setBureau(false)} />}
       {me && (
         <Panneau ouvert={poste} onFermer={() => setPoste(false)} titre="Mon poste au bureau">
-          <p className="texte-doux">L'administratrice valide chaque poste. En attendant, tu as les mêmes droits qu'une membre.</p>
+          <p className="texte-doux">
+            Choisis bien : tu ne fais cette demande <b>qu'une seule fois</b>. Ensuite, seule l'administratrice peut la changer. En attendant sa validation, tu as les mêmes
+            droits qu'une membre.
+          </p>
           <ChoixPoste
             valeur={me.poste_demande}
             onChange={(p) => {

@@ -373,6 +373,11 @@ var TDF = (() => {
       const decide = op.kind === "update" ? "statut" in op.patch : !!op.row.statut && op.row.statut !== "en_attente";
       if (moi && cible === moi && decide) return "Tu ne peux pas décider de ta propre demande : l’administratrice s’en charge.";
     }
+    if (op.table === "comptes" && op.kind === "update" && "poste_demande" in op.patch) {
+      const actuel = data.comptes.find((x) => x.id === op.key.id);
+      if (actuel && (actuel.poste_demande || actuel.poste_valide) && op.patch.poste_demande !== actuel.poste_demande)
+        return "Tu as déjà demandé ton poste : seule l’administratrice peut le changer.";
+    }
     if (op.table === "comptes" && op.kind === "update" && op.patch.membre_id) {
       if (data.comptes.some((x) => x.id !== c.id && x.membre_id === op.patch.membre_id)) return "Ce nom est déjà rattaché à un autre compte du bureau.";
     }
@@ -870,6 +875,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     if (!code) return err("donnees", "Compte introuvable.");
     const active = !!code.email;
     if (r.etape === "etat") return { ok: true, active, email: active ? masquer(code.email) : null, question: (_a = code.question) != null ? _a : null };
+    if (!st.lire().comptes.some((c) => c.id === id && c.est_admin)) return err("droits", "La double vérification est réservée à l'administratrice.");
     if (active) return err("deja", "La double vérification est déjà active. Pour la changer, désactive-la d’abord depuis le classeur Google (menu 🌺 Tour de famille).");
     if (r.etape === "envoyer") {
       const email = String((_b = r.email) != null ? _b : "").trim().toLowerCase();

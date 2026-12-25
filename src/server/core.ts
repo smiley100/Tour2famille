@@ -345,6 +345,7 @@ function securite(st: Stockage, r: Row): Reponse {
   if (!code) return err('donnees', 'Compte introuvable.');
   const active = !!code.email;
   if (r.etape === 'etat') return { ok: true, active, email: active ? masquer(code.email!) : null, question: code.question ?? null };
+  if (!st.lire().comptes.some((c) => c.id === id && c.est_admin)) return err('droits', "La double vérification est réservée à l'administratrice.");
   if (active) return err('deja', 'La double vérification est déjà active. Pour la changer, désactive-la d’abord depuis le classeur Google (menu 🌺 Tour de famille).');
   if (r.etape === 'envoyer') {
     const email = String(r.email ?? '').trim().toLowerCase();

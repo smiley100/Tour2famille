@@ -95,6 +95,11 @@ export function conflitInteret(data: Data, c: Compte | null, op: Op): string | n
     const decide = op.kind === 'update' ? 'statut' in op.patch : !!op.row.statut && op.row.statut !== 'en_attente';
     if (moi && cible === moi && decide) return 'Tu ne peux pas décider de ta propre demande : l’administratrice s’en charge.';
   }
+  if (op.table === 'comptes' && op.kind === 'update' && 'poste_demande' in op.patch) {
+    const actuel = data.comptes.find((x) => x.id === op.key.id);
+    if (actuel && (actuel.poste_demande || actuel.poste_valide) && op.patch.poste_demande !== actuel.poste_demande)
+      return 'Tu as déjà demandé ton poste : seule l’administratrice peut le changer.';
+  }
   if (op.table === 'comptes' && op.kind === 'update' && op.patch.membre_id) {
     if (data.comptes.some((x) => x.id !== c.id && x.membre_id === op.patch.membre_id)) return 'Ce nom est déjà rattaché à un autre compte du bureau.';
   }

@@ -229,6 +229,23 @@ describe('double vérification (administratrice)', () => {
     const c = appel({ action: 'connexion', telephone: '772222222', pin: '1234' });
     expect(c.jeton).toBeTruthy();
     expect(c.etape).toBeUndefined();
+    // et ne peuvent pas l'activer : elle est réservée à l'administratrice
+    expect(appel({ action: 'securite', jeton: c.jeton, etape: 'envoyer', email: 'sokhna@example.com' })).toMatchObject({ ok: false, erreur: 'droits' });
+  });
+
+  it('on ne demande son poste qu’une fois ; ensuite seule l’administratrice le change', () => {
+    const { appel, etat } = serveur();
+    const admin = inscrire(appel, '771111111', null);
+    const sans = inscrire(appel, '772222222', null); // inscrite sans poste
+    const avec = inscrire(appel, '773333333', 'tresorerie');
+    const demander = (j: string, id: string, p: string | null) =>
+      appel({ action: 'ecrire', jeton: j, ops: [{ kind: 'update', table: 'comptes', key: { id }, patch: { poste_demande: p } }] }).resultats[0];
+    expect(demander(sans.jeton, sans.compteId, 'ambiance')).toBeNull(); // première demande : oui
+    expect(demander(sans.jeton, sans.compteId, 'presidence')).toMatch(/déjà demandé/);
+    expect(demander(avec.jeton, avec.compteId, 'presidence')).toMatch(/déjà demandé/);
+    expect(demander(avec.jeton, avec.compteId, null)).toMatch(/déjà demandé/);
+    expect(demander(admin.jeton, avec.compteId, 'presidence')).toBeNull(); // l'administratrice, oui
+    expect(etat.data.comptes.find((c) => c.id === sans.compteId)?.poste_demande).toBe('ambiance');
   });
 
   it('changer son code à 4 chiffres garde la double vérification', () => {
