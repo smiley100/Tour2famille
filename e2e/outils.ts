@@ -4,7 +4,13 @@ import { CODE_E2E, DONNEES_E2E } from '../playwright.config';
 
 /** Les données du gardien local, telles qu'enregistrées (comme le classeur Google). */
 export function classeur() {
-  return JSON.parse(readFileSync(DONNEES_E2E, 'utf8')) as { data: { comptes: any[]; membres: any[]; tours: any[]; amendes: any[]; presences: any[]; cotisations: any[] } };
+  let texte = '{"data":{"comptes":[],"membres":[],"tours":[],"amendes":[],"presences":[],"cotisations":[]}}';
+  try {
+    texte = readFileSync(DONNEES_E2E, 'utf8');
+  } catch {
+    /* pas encore créé : le gardien n'a encore rien enregistré */
+  }
+  return JSON.parse(texte) as { data: { comptes: any[]; membres: any[]; tours: any[]; amendes: any[]; presences: any[]; cotisations: any[] } };
 }
 
 /** Aucune page blanche, aucun plantage, aucune erreur non affichée. */

@@ -4,7 +4,7 @@
  */
 import http from 'node:http';
 process.env.TDF_LOG_MAILS = '1'; // les codes « envoyés par e-mail » s'affichent dans la console
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { traiter } from './core';
 import { etatVide, stockageMemoire, type EtatMemoire } from './memoire';
 
@@ -15,7 +15,11 @@ const CODE = process.env.CODE_FAMILLE ?? 'WAXX-2027';
 mkdirSync('dev-dist', { recursive: true });
 const etat: EtatMemoire = existsSync(FICHIER) ? JSON.parse(readFileSync(FICHIER, 'utf8')) : etatVide(CODE);
 etat.proprietes.CODE_FAMILLE = CODE;
-const st = stockageMemoire(etat, () => writeFileSync(FICHIER, JSON.stringify(etat, null, 1)));
+// écriture en deux temps (fichier provisoire puis renommage) : on ne lit jamais un fichier à moitié écrit
+const st = stockageMemoire(etat, () => {
+  writeFileSync(FICHIER + '.tmp', JSON.stringify(etat, null, 1));
+  renameSync(FICHIER + '.tmp', FICHIER);
+});
 
 http
   .createServer((req, res) => {

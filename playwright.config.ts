@@ -11,7 +11,8 @@ export default defineConfig({
   testDir: 'e2e',
   fullyParallel: false,
   workers: 1,
-  retries: process.env.CI ? 1 : 0,
+  // pas de nouvel essai : un test qui échoue « parfois » est un vrai problème à corriger
+  retries: 0,
   timeout: 60_000,
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   use: {
