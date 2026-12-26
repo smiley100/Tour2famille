@@ -8,7 +8,7 @@ import { EnTete } from '../components/EnTete';
 import { Contacts } from '../components/Contacts';
 import { BoutonInstaller } from '../components/Installer';
 import { useApp } from '../data/hooks';
-import { backendMode, loadJournal, mutate, setCompteId, setMoi } from '../data/store';
+import { backendMode, loadJournal, mutate, setCompteId } from '../data/store';
 import { activerSecurite, changerCodeSecret, envoyerCodeActivation, etatSecurite, session } from '../data/sheets';
 import { BureauSheet, QuiEsTuSheet } from './Bienvenue';
 import { ReglagesSheet } from './Caisse';
@@ -138,7 +138,7 @@ export function Famille() {
 }
 
 function MonCompte() {
-  const { me, moi, data, moiId } = useApp();
+  const { me, moi, data, identite: qui_ } = useApp();
   const [qui, setQui] = useState(false);
   const [bureau, setBureau] = useState(false);
   const [poste, setPoste] = useState(false);
@@ -156,35 +156,14 @@ function MonCompte() {
         : me.poste_demande
           ? `${POSTE_LABEL[me.poste_demande]} (en attente de validation)`
           : 'Membre du bureau (poste à choisir)';
-  // Choisir un nom alors qu'un compte du bureau est connecté : on ne déplace jamais ce compte en silence
-  const [choix, setChoix] = useState<{ id: string; cas: 'relier' | 'quitter' } | null>(null);
-  const nomDe = (id: string | null) => data.membres.find((m) => m.id === id)?.nom ?? '';
-  const changerNom = (id: string) => {
-    setQui(false);
-    if (!me || me.membre_id === id) return setMoi(id);
-    // compte pas encore relié : on demande si c'est bien son nom ; déjà relié à quelqu'un d'autre : c'est une autre personne qui utilise ce téléphone
-    setChoix({ id, cas: me.membre_id ? 'quitter' : 'relier' });
-  };
-  const confirmerNom = () => {
-    if (!choix || !me) return;
-    if (choix.cas === 'relier') {
-      if (mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { membre_id: choix.id } }, { message: 'Ton compte est relié à ton nom 💛' })) setMoi(choix.id);
-    } else {
-      session.deconnecter();
-      setCompteId(null);
-      setMoi(choix.id);
-      toast(`Bienvenue ${prenom(nomDe(choix.id))} 💛 Le compte du bureau est déconnecté de ce téléphone.`, 'info');
-    }
-    setChoix(null);
-  };
   return (
     <section className="carte">
       <div className="ligne" style={{ background: 'none', padding: 0 }}>
-        <Avatar membre={moi} nom={moi?.nom ?? me?.nom ?? '?'} taille={52} />
+        <Avatar membre={moi} nom={qui_.nom ?? '?'} taille={52} />
         <div className="corps">
-          <div className="nom">{moi?.nom ?? me?.nom ?? (moiId === 'visiteuse' ? 'Visiteuse' : 'Tu n’as pas encore choisi ton nom')}</div>
+          <div className="nom">{qui_.nom ?? (qui_.visiteuse ? 'Visiteuse' : 'Tu n’as pas encore choisi ton nom')}</div>
           <div className="detail">{statut}</div>
-          {me && !me.membre_id && <div className="detail gras montant-corail">⚠️ Ton compte n'est pas encore relié à ton nom dans la liste : touche « Choisir mon nom ».</div>}
+          {qui_.aRelier && <div className="detail gras montant-corail">⚠️ Ton compte n'est pas encore relié à ton nom dans la liste : touche « Choisir mon nom ».</div>}
           {sessionCourte && (
             <div className="detail">
               🔐 Connectée jusqu'à {new Date(fin!).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h')}
@@ -235,29 +214,7 @@ function MonCompte() {
         )}
         {demo && <p className="texte-doux petit">En démonstration, changez de rôle avec le bandeau orange en haut.</p>}
       </div>
-      <QuiEsTuSheet ouvert={qui} onFermer={() => setQui(false)} onChoisi={changerNom} />
-      <Panneau ouvert={!!choix} onFermer={() => setChoix(null)} titre={choix?.cas === 'relier' ? 'C’est bien toi ?' : 'Une autre personne ?'}>
-        {choix && me && (
-          <div className="liste">
-            {choix.cas === 'relier' ? (
-              <p>
-                Ton compte du bureau (<b>{statut}</b>) sera relié à <b>{nomDe(choix.id)}</b> dans la liste de la famille. Choisis ton propre nom seulement.
-              </p>
-            ) : (
-              <p>
-                Ce téléphone est connecté au bureau en tant que <b>{nomDe(me.membre_id)}</b> ({statut}). Pour continuer en tant que <b>{nomDe(choix.id)}</b>, on déconnecte
-                le compte du bureau de ce téléphone. Rien n'est changé dans les comptes.
-              </p>
-            )}
-            <button className="btn btn-primaire btn-large" onClick={confirmerNom}>
-              {choix.cas === 'relier' ? `Oui, c'est moi : ${prenom(nomDe(choix.id))}` : 'Oui, déconnecter le bureau'}
-            </button>
-            <button className="btn btn-fantome" onClick={() => setChoix(null)}>
-              Annuler
-            </button>
-          </div>
-        )}
-      </Panneau>
+      <QuiEsTuSheet ouvert={qui} onFermer={() => setQui(false)} />
       {!demo && <BureauSheet ouvert={bureau} onFermer={() => setBureau(false)} />}
       {me && (
         <Panneau ouvert={poste} onFermer={() => setPoste(false)} titre="Mon poste au bureau">
@@ -583,8 +540,8 @@ function Validations() {
                 <div className="detail">
                   Demande : {POSTE_LABEL[c.poste_demande!]}
                   {c.telephone ? ` · ${c.telephone}` : ''}
-                  {!c.membre_id ? ' · pas encore reliée à un nom' : ''}
                 </div>
+                {!c.membre_id && <div className="detail montant-corail">Pas encore reliée à un nom : relie-la d'abord (« Voir tous les comptes »), puis valide.</div>}
                 {RANGS.every((r) => occupante(c.poste_demande!, r, c.id)) && (
                   <div className="detail montant-corail">Les deux places sont prises : retire d'abord quelqu'un de ce poste (« Voir tous les comptes »).</div>
                 )}
@@ -595,8 +552,8 @@ function Validations() {
                       <button
                         key={r}
                         className="btn btn-vert btn-petit"
-                        disabled={!!prise}
-                        title={prise ? `Place prise par ${prise}` : undefined}
+                        disabled={!!prise || !c.membre_id}
+                        title={prise ? `Place prise par ${prise}` : !c.membre_id ? 'Relie d’abord ce compte à un nom' : undefined}
                         onClick={() => maj(c, { poste: c.poste_demande, poste_valide: true, rang: r }, `${nomDe(c)} validée : ${posteComplet(c.poste_demande!, r)}`)}
                       >
                         {rangLabel(c.poste_demande!, r)}
@@ -680,7 +637,7 @@ function Validations() {
                 }}
               >
                 <option value="">Non reliée</option>
-                {trierMembres(data.membres).map((m) => (
+                {trierMembres(data.membres.filter((m) => m.active || m.id === edite.membre_id)).map((m) => (
                   <option key={m.id} value={m.id} disabled={data.comptes.some((c) => c.membre_id === m.id && c.id !== edite.id)}>
                     {m.nom}
                   </option>

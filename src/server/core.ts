@@ -393,7 +393,10 @@ function inscription(st: Stockage, r: Row): Reponse {
   const poste = (r.poste_demande ?? null) as Poste | null;
   if (poste !== null && !POSTES.includes(poste)) return err('donnees', 'Poste inconnu.');
   const data = st.lire();
-  const membre = typeof r.membre_id === 'string' ? data.membres.find((m) => m.id === r.membre_id) : undefined;
+  const membre = typeof r.membre_id === 'string' ? data.membres.find((m) => m.id === r.membre_id && m.active) : undefined;
+  if (r.membre_id && !membre) return err('donnees', 'Ce nom ne fait pas partie de la famille.');
+  // dès que la liste de la famille existe, on s'inscrit avec son nom de la liste (seule la toute première, avant la liste, tape son nom)
+  if (!membre && data.membres.some((m) => m.active)) return err('donnees', 'Choisis ton nom dans la liste de la famille.');
   const nom = (membre?.nom ?? String(r.nom ?? '')).trim().slice(0, 100);
   if (!nom) return err('donnees', 'Indique ton nom.');
   if (st.lireCodes().some((c) => c.telephone === tel)) return err('existe', 'Ce numéro a déjà un compte : utilise « J’ai déjà mon code ».');

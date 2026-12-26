@@ -49,6 +49,11 @@ export function problemes(d: Data): Probleme[] {
       if (!membres.has(c.membre_id)) p(`compte-membre:${c.id}`, 'Un compte est relié à un nom qui n’existe pas.');
     }
     if (c.poste_valide && !c.poste) p(`compte-poste:${c.id}`, 'Un poste validé doit être un vrai poste.');
+    // une responsable est une personne de la liste : sinon la règle « personne ne juge son propre cas » ne la verrait pas
+    if (c.poste_valide && !c.membre_id) p(`compte-relie:${c.id}`, `Relie d'abord le compte « ${c.nom} » à un nom de la liste de la famille, puis valide son poste.`);
+    const m = c.membre_id ? d.membres.find((x) => x.id === c.membre_id) : undefined;
+    if (m && !m.active && (c.poste_valide || c.est_admin))
+      p(`compte-inactive:${c.id}`, c.est_admin ? `${m.nom} est administratrice : nomme d'abord une autre administratrice et retire-lui ce rôle.` : `${m.nom} a un poste au bureau : retire-le d'abord (« Voir tous les comptes »).`);
     if (c.poste && c.poste_valide) {
       const k = `${c.poste}/${c.rang ?? 'titulaire'}`;
       if (places.has(k)) p(`place:${k}`, 'Deux personnes occupent la même place au bureau.');

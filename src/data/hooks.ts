@@ -2,16 +2,15 @@ import { useStore } from './store';
 import { droits } from '../lib/perms';
 import { POSTES, type Data, type Poste, type Rang, type Tour } from '../lib/types';
 import { nomMembre } from '../lib/rules';
+import { identite } from '../lib/identite';
 import { prenom } from '../lib/format';
 
 export function useApp() {
   const s = useStore();
   const d = droits(s.me);
-  // Connectée au bureau : on est ce compte, et seulement lui. Son nom est celui auquel le compte est relié ;
-  // jamais le nom touché auparavant sur ce téléphone (« Qui es-tu ? »), qui peut être celui d'une autre.
-  const moiId = s.me ? s.me.membre_id : s.moiId;
-  const moi = moiId ? (s.data.membres.find((m) => m.id === moiId) ?? null) : null;
-  return { ...s, droits: d, moi };
+  // Connectée au bureau : on est ce compte, et seulement lui (voir lib/identite.ts)
+  const qui = identite(s.data, s.me?.id ?? null, s.moiId);
+  return { ...s, droits: d, moi: qui.membre, identite: qui };
 }
 
 export interface Responsable {

@@ -8,6 +8,7 @@ import { Seance } from './screens/Seance';
 import { Caisse } from './screens/Caisse';
 import { Famille } from './screens/Famille';
 import { EcranCode, EcranQuiEsTu } from './screens/Bienvenue';
+import { identite } from './lib/identite';
 import { aller, useRoute, type Onglet } from './lib/nav';
 import { refresh, setCompteId, startStore, useStore } from './data/store';
 import { toast } from './data/toast';
@@ -161,7 +162,7 @@ function AppGoogle() {
         setMigration(false);
       });
   }, [migration]);
-  const { ready, loadError, loadRaison, moiId, me } = useStore();
+  const { ready, loadError, loadRaison, moiId, me, data } = useStore();
 
   useEffect(() => {
     if (!code) return;
@@ -190,7 +191,7 @@ function AppGoogle() {
     );
   }
   if (!ready) return <Chargement erreur={loadError} />;
-  if (!moiId && !me) return <EcranQuiEsTu />;
+  if (identite(data, me?.id ?? null, moiId).demanderNom) return <EcranQuiEsTu />;
   return <Coquille />;
 }
 

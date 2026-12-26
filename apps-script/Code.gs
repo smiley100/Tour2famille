@@ -474,6 +474,10 @@ var TDF = (() => {
         if (!membres.has(c.membre_id)) p(`compte-membre:${c.id}`, "Un compte est relié à un nom qui n’existe pas.");
       }
       if (c.poste_valide && !c.poste) p(`compte-poste:${c.id}`, "Un poste validé doit être un vrai poste.");
+      if (c.poste_valide && !c.membre_id) p(`compte-relie:${c.id}`, `Relie d'abord le compte « ${c.nom} » à un nom de la liste de la famille, puis valide son poste.`);
+      const m = c.membre_id ? d.membres.find((x) => x.id === c.membre_id) : void 0;
+      if (m && !m.active && (c.poste_valide || c.est_admin))
+        p(`compte-inactive:${c.id}`, c.est_admin ? `${m.nom} est administratrice : nomme d'abord une autre administratrice et retire-lui ce rôle.` : `${m.nom} a un poste au bureau : retire-le d'abord (« Voir tous les comptes »).`);
       if (c.poste && c.poste_valide) {
         const k = `${c.poste}/${(_d = c.rang) != null ? _d : "titulaire"}`;
         if (places.has(k)) p(`place:${k}`, "Deux personnes occupent la même place au bureau.");
@@ -1133,7 +1137,9 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     const poste = (_a = r.poste_demande) != null ? _a : null;
     if (poste !== null && !POSTES.includes(poste)) return err("donnees", "Poste inconnu.");
     const data = st.lire();
-    const membre = typeof r.membre_id === "string" ? data.membres.find((m) => m.id === r.membre_id) : void 0;
+    const membre = typeof r.membre_id === "string" ? data.membres.find((m) => m.id === r.membre_id && m.active) : void 0;
+    if (r.membre_id && !membre) return err("donnees", "Ce nom ne fait pas partie de la famille.");
+    if (!membre && data.membres.some((m) => m.active)) return err("donnees", "Choisis ton nom dans la liste de la famille.");
     const nom = ((_c = membre == null ? void 0 : membre.nom) != null ? _c : String((_b = r.nom) != null ? _b : "")).trim().slice(0, 100);
     if (!nom) return err("donnees", "Indique ton nom.");
     if (st.lireCodes().some((c) => c.telephone === tel)) return err("existe", "Ce numéro a déjà un compte : utilise « J’ai déjà mon code ».");

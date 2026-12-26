@@ -16,13 +16,26 @@ const CODE = 'TEST-1234';
 function serveur() {
   const etat = etatVide(CODE);
   const st = stockageMemoire(etat);
-  const appel = (req: Record<string, unknown>) => traiter({ code: CODE, ...req }, st) as Reponse & Record<string, any>;
+  const appel = Object.assign((req: Record<string, unknown>) => traiter({ code: CODE, ...req }, st) as Reponse & Record<string, any>, { etat });
   return { etat, st, appel };
 }
 
+/**
+ * Inscrire une personne au bureau, comme dans l'appli : dès que la liste de la famille existe, avec son nom de la
+ * liste (une personne de la liste sans compte ; on l'ajoute à la liste s'il n'en reste pas).
+ */
+let auto = 0;
 function inscrire(appel: ReturnType<typeof serveur>['appel'], tel: string, poste: string | null, nom = 'X') {
-  const r = appel({ action: 'inscription', nom, telephone: tel, pin: '1234', poste_demande: poste });
-  expect(r.ok).toBe(true);
+  const d = appel.etat.data;
+  let membre_id: string | null = null;
+  // (seule la toute première, avant que la liste existe, s'inscrit sans nom de la liste)
+  if (d.membres.some((m) => m.active) || d.comptes.length > 0) {
+    let libre = d.membres.find((m) => m.active && !d.comptes.some((c) => c.membre_id === m.id));
+    if (!libre) d.membres.push((libre = membre(`auto${++auto}`, d.membres.some((m) => m.nom === nom) ? `${nom} ${auto}` : nom)));
+    membre_id = libre.id;
+  }
+  const r = appel({ action: 'inscription', nom, membre_id, telephone: tel, pin: '1234', poste_demande: poste });
+  expect(r.ok, r.message).toBe(true);
   return r as unknown as { jeton: string; compteId: string; admin: boolean };
 }
 
@@ -160,8 +173,8 @@ describe('le gardien (serveur Google Sheets)', () => {
 
   it('note chaque changement au journal et change la version', () => {
     const { appel, etat } = serveur();
+    const admin = inscrire(appel, '771111111', null, 'Rokhaya'); // la toute première, avant la liste : elle tape son nom
     preparer(etat);
-    const admin = inscrire(appel, '771111111', null, 'Rokhaya');
     const v1 = appel({ action: 'version' }).version;
     appel({ action: 'ecrire', jeton: admin.jeton, ops: [{ kind: 'update', table: 'membres', key: { id: 'm1' }, patch: { telephone: '+221 77 000 00 00' } }] });
     expect(appel({ action: 'version' }).version).not.toBe(v1);
@@ -491,6 +504,29 @@ describe('le bureau : deux places par poste, journal réservé', () => {
     // personne ne se donne une place soi-même
     expect(appel({ action: 'ecrire', jeton: c.jeton, ops: [{ kind: 'update', table: 'comptes', key: { id: c.compteId }, patch: { rang: 'adjoint' } }] }).resultats[0]).toMatch(/administratrice/);
     expect(etat.data.comptes.find((x) => x.id === c.compteId)?.poste_valide).toBe(false);
+  });
+});
+
+describe("s'inscrire au bureau : avec son propre nom de la liste", () => {
+  it('seule la toute première (avant la liste) tape son nom ; ensuite, un nom de la liste, actif et libre', () => {
+    const { appel, etat } = serveur();
+    const ins = (tel: string, x: Record<string, unknown>) => appel({ action: 'inscription', telephone: tel, pin: '1234', poste_demande: 'ambiance', ...x });
+    expect(ins('771111111', { nom: 'Aïcha', poste_demande: null })).toMatchObject({ ok: true, admin: true });
+    expect(etat.data.comptes[0].membre_id).toBeNull();
+    preparer(etat);
+    etat.data.membres.push({ ...membre('m4', 'Partie'), active: false, date_sortie: '2026-06-01' });
+    // la liste existe : un nom tapé ne suffit plus
+    expect(ins('772222222', { nom: 'Quelqu’une' })).toMatchObject({ ok: false, message: expect.stringMatching(/Choisis ton nom dans la liste/) });
+    // un nom qui n'existe pas, ou d'une personne partie
+    expect(ins('772222222', { membre_id: 'inconnu' })).toMatchObject({ ok: false, message: expect.stringMatching(/ne fait pas partie/) });
+    expect(ins('772222222', { membre_id: 'm4' })).toMatchObject({ ok: false, message: expect.stringMatching(/ne fait pas partie/) });
+    // son nom : oui, une fois
+    expect(ins('772222222', { membre_id: 'm1' })).toMatchObject({ ok: true, admin: false });
+    expect(etat.data.comptes.find((c) => c.membre_id === 'm1')).toMatchObject({ nom: 'Awa', est_admin: false });
+    expect(ins('773333333', { membre_id: 'm1' })).toMatchObject({ ok: false, message: expect.stringMatching(/Awa a déjà un compte/) });
+    // la deuxième n'est jamais administratrice, quoi qu'elle envoie
+    expect(ins('774444444', { membre_id: 'm2', est_admin: true, poste: 'presidence', poste_valide: true })).toMatchObject({ ok: true, admin: false });
+    expect(etat.data.comptes.find((c) => c.membre_id === 'm2')).toMatchObject({ est_admin: false, poste: null, poste_valide: false });
   });
 });
 

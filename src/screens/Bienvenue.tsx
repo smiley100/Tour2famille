@@ -4,10 +4,12 @@ import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
 import { useApp } from '../data/hooks';
 import { getState, refresh, setCompteId, setMoi, useStore } from '../data/store';
 import { toast } from '../data/toast';
-import { connexionBureau, ErreurServeur, inscriptionBureau, verifierCode, verifierConnexion, type Verification } from '../data/sheets';
+import { connexionBureau, ErreurServeur, inscriptionBureau, session, verifierCode, verifierConnexion, type Verification } from '../data/sheets';
+import { choisirNom, nomApresConnexion } from '../lib/identite';
+import { mutate } from '../data/store';
 import { prenom } from '../lib/format';
 import { trierMembres } from '../lib/rules';
-import { POSTES, POSTE_LABEL, type Poste } from '../lib/types';
+import { POSTES, POSTE_LABEL, posteComplet, type Poste } from '../lib/types';
 
 function message(e: unknown): string {
   return e instanceof ErreurServeur || e instanceof Error ? e.message : 'Une erreur est survenue.';
@@ -116,18 +118,65 @@ export function EcranQuiEsTu() {
   );
 }
 
-export function QuiEsTuSheet({ ouvert, onFermer, onChoisi }: { ouvert: boolean; onFermer: () => void; onChoisi?: (id: string) => void }) {
+/**
+ * Toucher son nom, de n'importe où (Accueil, Famille…). Les mêmes règles partout (lib/identite.ts) :
+ * sans compte, le téléphone retient le nom ; compte pas relié : on confirme, puis on relie ;
+ * compte relié à une autre : c'est une autre personne, on déconnecte le bureau de ce téléphone.
+ */
+export function QuiEsTuSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void }) {
+  const { data, me } = useApp();
+  const [choix, setChoix] = useState<{ id: string; cas: 'relier' | 'quitter' } | null>(null);
+  const nomDe = (id: string | null) => data.membres.find((m) => m.id === id)?.nom ?? '';
+  const statut = !me ? '' : me.est_admin ? 'Administratrice' : me.poste && me.poste_valide ? posteComplet(me.poste, me.rang) : 'compte du bureau';
+  const toucher = (id: string) => {
+    onFermer();
+    const c = choisirNom(data, me?.id ?? null, id);
+    if (c.action === 'retenir') setMoi(id);
+    else if (c.action === 'refus') toast(c.message, 'error');
+    else if (c.action === 'relier' || c.action === 'quitter') setChoix({ id, cas: c.action });
+  };
+  const confirmer = () => {
+    if (!choix || !me) return;
+    if (choix.cas === 'relier') {
+      if (mutate({ kind: 'update', table: 'comptes', key: { id: me.id }, patch: { membre_id: choix.id } }, { message: 'Ton compte est relié à ton nom 💛' })) setMoi(choix.id);
+    } else {
+      session.deconnecter();
+      setCompteId(null);
+      setMoi(choix.id);
+      toast(`Bienvenue ${prenom(nomDe(choix.id))} 💛 Le compte du bureau est déconnecté de ce téléphone.`, 'info');
+    }
+    setChoix(null);
+  };
   return (
-    <Panneau ouvert={ouvert} onFermer={onFermer} titre="Qui es-tu ?">
-      <p className="texte-doux petit">Retenu sur ce téléphone seulement.</p>
-      <ListeNoms
-        onChoisi={(id) => {
-          if (onChoisi) onChoisi(id);
-          else setMoi(id);
-          onFermer();
-        }}
-      />
-    </Panneau>
+    <>
+      <Panneau ouvert={ouvert} onFermer={onFermer} titre="Qui es-tu ?">
+        <p className="texte-doux petit">{me && !me.membre_id ? 'Choisis ton propre nom : ton compte du bureau y sera relié.' : 'Retenu sur ce téléphone seulement.'}</p>
+        <ListeNoms exclusif={!!me && !me.membre_id} compteId={me?.id ?? null} onChoisi={toucher} />
+      </Panneau>
+      <Panneau ouvert={!!choix} onFermer={() => setChoix(null)} titre={choix?.cas === 'relier' ? 'C’est bien toi ?' : 'Une autre personne ?'}>
+        {choix && me && (
+          <div className="liste">
+            {choix.cas === 'relier' ? (
+              <p>
+                Ton compte du bureau (<b>{statut}</b>) sera relié à <b>{nomDe(choix.id)}</b> dans la liste de la famille. Choisis ton propre nom seulement : ensuite, seule
+                l'administratrice pourra le changer.
+              </p>
+            ) : (
+              <p>
+                Ce téléphone est connecté au bureau en tant que <b>{nomDe(me.membre_id)}</b> ({statut}). Pour continuer en tant que <b>{nomDe(choix.id)}</b>, on déconnecte
+                le compte du bureau de ce téléphone. Rien n'est changé dans les comptes.
+              </p>
+            )}
+            <button className="btn btn-primaire btn-large" onClick={confirmer}>
+              {choix.cas === 'relier' ? `Oui, c'est moi : ${prenom(nomDe(choix.id))}` : 'Oui, déconnecter le bureau'}
+            </button>
+            <button className="btn btn-fantome" onClick={() => setChoix(null)}>
+              Annuler
+            </button>
+          </div>
+        )}
+      </Panneau>
+    </>
   );
 }
 
@@ -158,9 +207,9 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
   const fin = async (compteId: string, texte: string) => {
     setCompteId(compteId);
     await refresh();
-    // ce téléphone devient celui de la personne du compte (si son compte est relié à son nom)
-    const relie = getState().data.comptes.find((c) => c.id === compteId)?.membre_id;
-    if (relie) setMoi(relie);
+    // ce téléphone devient celui de la personne du compte : son nom, ou aucun si le compte n'est pas relié
+    // (le nom touché avant peut être celui d'une autre ; après la déconnexion, on redemandera « Qui es-tu ? »)
+    setMoi(nomApresConnexion(getState().data, compteId));
     toast(texte);
     setPin('');
     setPin2('');
