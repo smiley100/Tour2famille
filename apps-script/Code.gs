@@ -56,6 +56,12 @@ var TDF = (() => {
     if (a <= limite) return r.amende_retard_1;
     return r.amende_retard_2;
   }
+  function trierTours(tours) {
+    return [...tours].sort((a, b) => a.date === b.date ? a.numero - b.numero : a.date < b.date ? -1 : 1);
+  }
+  function toursTermines(data) {
+    return trierTours(data.tours.filter((t) => t.statut === "termine"));
+  }
   function estHote(tour, membreId) {
     return !!tour && (tour.hote_1 === membreId || tour.hote_2 === membreId);
   }
@@ -75,6 +81,74 @@ var TDF = (() => {
   }
   function trierMembres(ms) {
     return [...ms].sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+  }
+  function permissionAcceptee(data, membreId, tourId) {
+    return data.demandes.some(
+      (d) => d.membre_id === membreId && d.type === "permission" && d.statut === "acceptee" && d.tours.includes(tourId)
+    );
+  }
+  var MOTIF_CADUQUE = "La règle ne s’applique plus (permission acceptée ou présence corrigée)";
+  function analyseAbsences(data, avantTourId) {
+    var _a, _b;
+    let termines = toursTermines(data);
+    if (avantTourId) {
+      const cible = data.tours.find((t) => t.id === avantTourId);
+      if (cible) termines = termines.filter((t) => t.id !== cible.id && (t.date < cible.date || t.date === cible.date && t.numero < cible.numero));
+    }
+    const presIndex = /* @__PURE__ */ new Map();
+    for (const p of data.presences) presIndex.set(p.tour_id + "/" + p.membre_id, p);
+    const cas = [];
+    const aRisque = [];
+    for (const m of data.membres) {
+      let serie = [];
+      for (const t of termines) {
+        const p = presIndex.get(t.id + "/" + m.id);
+        const hote = estHote(t, m.id);
+        if (!p && !hote) continue;
+        if (hote || (p == null ? void 0 : p.statut) === "presente") {
+          serie = [];
+          continue;
+        }
+        if ((p == null ? void 0 : p.statut) !== "absente") continue;
+        if (permissionAcceptee(data, m.id, t.id)) {
+          serie = [];
+          continue;
+        }
+        serie.push(t);
+        if (serie.length === 2) {
+          const toutes = data.amendes.filter((a) => a.type === "absences" && a.membre_id === m.id && a.tour_id === t.id);
+          const amende = (_b = (_a = toutes.find((a) => !a.annulee)) != null ? _a : toutes.find((a) => a.motif_annulation !== MOTIF_CADUQUE)) != null ? _b : null;
+          cas.push({ membre_id: m.id, tours: serie, tour: t, amende });
+          serie = [];
+        }
+      }
+      if (serie.length === 1 && m.active) aRisque.push({ membre_id: m.id, tour: serie[0] });
+    }
+    return { cas, aRisque };
+  }
+  function montantCotisation(data, tour) {
+    var _a;
+    if (!tour) return data.reglages.montant_cotisation;
+    return (_a = tour.montant_cotisation_applique) != null ? _a : data.reglages.montant_cotisation;
+  }
+  function versements(data, c) {
+    var _a, _b, _c, _d, _e;
+    const t = data.tours.find((x) => x.id === c.tour_id);
+    const total = (_b = (_a = c.montant) != null ? _a : montantCotisation(data, t)) != null ? _b : 0;
+    const complement = c.complement && c.date_complement ? c.complement : 0;
+    const res = [{ jour: ((_c = c.date_paiement) != null ? _c : "").slice(0, 10), montant: total - complement, moyen: (_d = c.moyen) != null ? _d : "especes" }];
+    if (complement) res.push({ jour: c.date_complement.slice(0, 10), montant: complement, moyen: (_e = c.moyen_complement) != null ? _e : "especes" });
+    return res;
+  }
+  function seanceDeComptage(data, jour) {
+    var _a;
+    return (_a = trierTours(data.tours.filter((t) => t.statut !== "annule")).find((t) => t.date >= jour)) != null ? _a : null;
+  }
+  function dejaCompte(data, moment) {
+    var _a;
+    if (!moment) return null;
+    const s = seanceDeComptage(data, moment.slice(0, 10));
+    return s && ((_a = data.comptages) != null ? _a : []).some((c) => c.tour_id === s.id && c.created_at >= moment) ? s : null;
   }
 
   // src/lib/base.ts
@@ -232,15 +306,29 @@ var TDF = (() => {
   }
   function afterWrite(data, table, before, after, ctx) {
     if (table === "presences") {
-      return syncAmendeRetard(data, after.tour_id, after.membre_id, ctx);
+      return syncAmendesAbsences(syncAmendeRetard(data, after.tour_id, after.membre_id, ctx), ctx);
     }
-    if (table === "tours" && before && before.heure_debut !== after.heure_debut && (after.statut === "a_venir" || after.statut === "en_cours")) {
+    if (table === "demandes" || table === "tours") data = syncAmendesAbsences(data, ctx);
+    const change = (k) => before && before[k] !== after[k];
+    if (table === "tours" && (change("heure_debut") || change("hote_1") || change("hote_2")) && (after.statut === "a_venir" || after.statut === "en_cours")) {
       return recalculerRetards(data, after.id, ctx);
     }
     if (table === "reglages" && before && ["heure_debut", "heure_limite", "amende_retard_1", "amende_retard_2"].some((k) => before[k] !== after[k])) {
       return data.tours.filter((t) => t.statut === "en_cours").reduce((d, t) => recalculerRetards(d, t.id, ctx), data);
     }
     return data;
+  }
+  function syncAmendesAbsences(data, _ctx) {
+    const aVerifier = data.amendes.filter((a) => a.type === "absences" && !a.payee && !a.annulee && a.tour_id);
+    if (aVerifier.length === 0) return data;
+    const cas = analyseAbsences(data).cas;
+    const tiennent = new Set(cas.map((c) => c.membre_id + "/" + c.tour.id));
+    const caduques = new Set(aVerifier.filter((a) => !tiennent.has(a.membre_id + "/" + a.tour_id)).map((a) => a.id));
+    if (caduques.size === 0) return data;
+    return {
+      ...data,
+      amendes: data.amendes.map((a) => caduques.has(a.id) ? { ...a, annulee: true, motif_annulation: MOTIF_CADUQUE } : a)
+    };
   }
   function recalculerRetards(data, tourId, ctx) {
     return data.presences.filter((p) => p.tour_id === tourId).reduce((d, p) => syncAmendeRetard(d, tourId, p.membre_id, ctx), data);
@@ -384,6 +472,8 @@ var TDF = (() => {
     if (op.kind === "update" && op.table === "comptes" && op.patch.membre_id && data.comptes.some((x) => x.id !== op.key.id && x.membre_id === op.patch.membre_id))
       return "Ce nom est déjà relié à un autre compte du bureau.";
     if (!c || c.est_admin || op.kind === "rpc") return null;
+    const verrou = paiementVerrouille(data, op);
+    if (verrou) return verrou;
     const moi = c.membre_id;
     const ligne = (table, id) => data[table].find((x) => x.id === id);
     if (op.table === "amendes") {
@@ -404,6 +494,29 @@ var TDF = (() => {
     if (op.table === "comptes" && op.kind === "update" && "membre_id" in op.patch) {
       const actuel = data.comptes.find((x) => x.id === op.key.id);
       if ((actuel == null ? void 0 : actuel.membre_id) && op.patch.membre_id !== actuel.membre_id) return "Ton compte est déjà relié à ton nom : seule l’administratrice peut le changer.";
+    }
+    return null;
+  }
+  function paiementVerrouille(data, op) {
+    if (op.kind === "rpc" || op.table !== "amendes" && op.table !== "cotisations") return null;
+    const msg = (s) => `Ce paiement est déjà dans le comptage de la séance n°${s.numero} (${s.date.split("-").reverse().join("/")}) : seule l’administratrice peut le retirer ou le changer.`;
+    if (op.table === "amendes") {
+      if (op.kind !== "update") return null;
+      const a = data.amendes.find((x) => x.id === op.key.id);
+      if (!(a == null ? void 0 : a.payee)) return null;
+      const touche = op.patch.payee !== void 0 && !op.patch.payee || ["montant", "moyen", "date_paiement", "annulee", "membre_id"].some((k) => k in op.patch && op.patch[k] !== a[k]);
+      const s = touche ? dejaCompte(data, a.date_paiement) : null;
+      return s ? msg(s) : null;
+    }
+    const cle = op.kind === "update" ? op.key : op.kind === "insert" || op.kind === "upsert" ? op.row : null;
+    if (!cle) return null;
+    const avant = data.cotisations.find((x) => x.tour_id === cle.tour_id && x.membre_id === cle.membre_id);
+    if (!(avant == null ? void 0 : avant.payee)) return null;
+    const apres = { ...avant, ...op.kind === "update" ? op.patch : op.row };
+    const apresV = apres.payee ? versements(data, apres) : [];
+    for (const [v, moment] of versements(data, avant).map((v2, i) => [v2, i === 0 ? avant.date_paiement : avant.date_complement])) {
+      const s = dejaCompte(data, moment);
+      if (s && !apresV.some((w) => w.jour === v.jour && w.montant === v.montant && w.moyen === v.moyen)) return msg(s);
     }
     return null;
   }
@@ -444,8 +557,9 @@ var TDF = (() => {
 
   // src/lib/coherence.ts
   var DATE = /^\d{4}-\d{2}-\d{2}$/;
+  var MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
   function problemes(d) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     const res = [];
     const p = (cle, message) => res.push({ cle, message });
     const membres = new Map(d.membres.map((m) => [m.id, m]));
@@ -504,6 +618,8 @@ var TDF = (() => {
       const t = tours.get(c.tour_id);
       if (!t) p(`cot-tour:${c.tour_id}/${c.membre_id}`, "Une cotisation est notée pour un tour qui n’existe pas.");
       if (!membres.has(c.membre_id)) p(`cot-membre:${c.tour_id}/${c.membre_id}`, "Une cotisation est notée pour une personne qui n’existe pas.");
+      if (c.payee && !MOMENT.test((_f = c.date_paiement) != null ? _f : "")) p(`cot-date:${c.tour_id}/${c.membre_id}`, "Une cotisation versée doit avoir sa date de paiement.");
+      if (c.payee && c.date_complement && c.date_complement < ((_g = c.date_paiement) != null ? _g : "")) p(`cot-date-complement:${c.tour_id}/${c.membre_id}`, "Le complément ne peut pas être versé avant la cotisation.");
     }
     const actives = /* @__PURE__ */ new Map();
     for (const a of d.amendes) {
@@ -511,6 +627,8 @@ var TDF = (() => {
       if (a.tour_id && !tours.has(a.tour_id)) p(`amende-tour:${a.id}`, "Une amende est rattachée à un tour qui n’existe pas.");
       if (a.payee && a.annulee) p(`amende-payee-annulee:${a.id}`, "Une amende payée ne peut pas être annulée : rembourse-la d’abord (retire le paiement).");
       if (a.payee && a.montant === null) p(`amende-sans-montant:${a.id}`, "On ne peut pas encaisser une amende dont le montant n’est pas fixé.");
+      if (a.payee && !MOMENT.test((_h = a.date_paiement) != null ? _h : "")) p(`amende-date:${a.id}`, "Une amende payée doit avoir sa date de paiement.");
+      if (a.montant !== null && !(Number.isFinite(a.montant) && a.montant > 0)) p(`amende-montant:${a.id}`, "Le montant d’une amende doit être un nombre positif.");
       if (!a.annulee && a.tour_id && (a.type === "retard" || a.type === "absences")) {
         const k = `${a.type}/${a.tour_id}/${a.membre_id}`;
         if (actives.has(k)) p(`amende-double:${k}`, `${nomMembre(a.membre_id)} a déjà une amende ${a.type === "retard" ? "de retard" : "d'absences"} pour ce tour.`);
@@ -521,7 +639,7 @@ var TDF = (() => {
       if (!membres.has(x.membre_id)) p(`demande-membre:${x.id}`, "Une demande est faite au nom d’une personne qui n’existe pas.");
       for (const t of x.tours) if (!tours.has(t)) p(`demande-tour:${x.id}:${t}`, "Une demande porte sur un tour qui n’existe pas.");
     }
-    for (const c of (_f = d.comptages) != null ? _f : []) if (!tours.has(c.tour_id)) p(`comptage-tour:${c.id}`, "Un comptage est rattaché à un tour qui n’existe pas.");
+    for (const c of (_i = d.comptages) != null ? _i : []) if (!tours.has(c.tour_id)) p(`comptage-tour:${c.id}`, "Un comptage est rattaché à un tour qui n’existe pas.");
     const r = d.reglages;
     if (r.heure_limite <= r.heure_debut) p("reglages-heures", "L’heure limite doit être après l’heure de début.");
     if (r.amende_retard_2 < r.amende_retard_1) p("reglages-retard", "L’amende après l’heure limite doit être au moins égale à la première.");
@@ -535,7 +653,7 @@ var TDF = (() => {
     annule: ["annule"]
   };
   function transitionsInterdites(avant, apres, aujourdhui) {
-    var _a;
+    var _a, _b, _c;
     const res = [];
     const toursAvant = new Map(avant.tours.map((t) => [t.id, t]));
     const avantJourJ = (t) => !!aujourdhui && t.date > aujourdhui;
@@ -548,6 +666,11 @@ var TDF = (() => {
           cle: `tour-statut:${t.id}`,
           message: a.statut === "termine" ? `Le tour n°${t.numero} est terminé : il ne peut plus changer d'état. Les corrections se font sur les présences et la caisse.` : a.statut === "annule" ? `Le tour n°${t.numero} est annulé : il ne peut pas reprendre. Programme un nouveau tour.` : `Le tour n°${t.numero} ne peut pas passer de « ${a.statut} » à « ${t.statut} ».`
         });
+      }
+      if (a && (a.hote_1 !== t.hote_1 || a.hote_2 !== t.hote_2)) {
+        for (const h of [t.hote_1, t.hote_2])
+          if (h && apres.presences.some((p) => p.tour_id === t.id && p.membre_id === h && p.statut === "absente"))
+            res.push({ cle: `hote-absente:${t.id}`, message: `${(_b = (_a = apres.membres.find((m) => m.id === h)) == null ? void 0 : _a.nom) != null ? _b : "Cette personne"} est notée absente au tour n°${t.numero} : elle ne peut pas en être l'hôte.` });
       }
       if (a && a.statut === "termine" && (a.hote_1 !== t.hote_1 || a.hote_2 !== t.hote_2)) {
         res.push({ cle: `tour-hotes-fige:${t.id}`, message: `Le tour n°${t.numero} est terminé : ses hôtes ne changent plus.` });
@@ -569,8 +692,8 @@ var TDF = (() => {
     }
     const toursApres = new Map(apres.tours.map((t) => [t.id, t]));
     const nom = (id) => {
-      var _a2, _b;
-      return (_b = (_a2 = apres.membres.find((m) => m.id === id)) == null ? void 0 : _a2.nom) != null ? _b : "cette personne";
+      var _a2, _b2;
+      return (_b2 = (_a2 = apres.membres.find((m) => m.id === id)) == null ? void 0 : _a2.nom) != null ? _b2 : "cette personne";
     };
     const presAvant = new Map(avant.presences.map((x) => [`${x.tour_id}/${x.membre_id}`, JSON.stringify(x)]));
     for (const x of apres.presences) {
@@ -589,13 +712,17 @@ var TDF = (() => {
       if (t.statut === "annule") res.push({ cle: `cot-annule:${t.id}`, message: `Le tour n°${t.numero} est annulé : on n'y encaisse plus de cotisation.` });
       if (avantJourJ(t)) res.push(jourJ(t));
       if (x.pour_hote && !estHote(t, x.pour_hote)) res.push({ cle: `cot-pour:${t.id}`, message: `${nom(x.pour_hote)} ne reçoit pas le tour n°${t.numero} : on ne peut pas cotiser « seulement pour elle ».` });
-      const m = (_a = t.montant_cotisation_applique) != null ? _a : apres.reglages.montant_cotisation;
+      const m = (_c = t.montant_cotisation_applique) != null ? _c : apres.reglages.montant_cotisation;
       const nb = [t.hote_1, t.hote_2].filter(Boolean).length || 1;
       const attendu = m === null ? null : x.pour_hote ? m / nb : m;
       if (attendu !== null && x.montant !== null && x.montant !== attendu)
         res.push({ cle: `cot-montant:${t.id}`, message: `La cotisation du tour n°${t.numero} est de ${m} FCFA (${m / nb} pour chaque hôte) : ${x.montant} ne correspond pas.` });
       if (x.moyen && x.moyen !== "especes" && x.moyen !== "mobile_money") res.push({ cle: `cot-moyen:${t.id}`, message: "Moyen de paiement inconnu." });
       if (estHote(t, x.membre_id)) res.push({ cle: `cot-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne cotise pas, elle reçoit.` });
+      const qui = apres.membres.find((m2) => m2.id === x.membre_id);
+      const notee = apres.presences.some((p) => p.tour_id === t.id && p.membre_id === x.membre_id && p.statut);
+      if (qui && !membreALaDate(qui, t.date) && !notee)
+        res.push({ cle: `cot-hors:${t.id}`, message: `${qui.nom} ne faisait pas partie de la famille le jour du tour n°${t.numero} : elle n'y cotise pas.` });
       if (x.complement !== null && x.complement !== void 0) {
         const ok = !!x.complement_pour && estHote(t, x.complement_pour) && !!x.date_complement && !x.pour_hote && (m === null || x.complement === m / nb);
         if (!ok) res.push({ cle: `cot-complement:${t.id}`, message: `Le complément de cotisation du tour n°${t.numero} doit être la part d'une hôte (${m === null ? "" : m / nb + " FCFA"}), qui complète la cotisation.` });

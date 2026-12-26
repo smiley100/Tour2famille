@@ -191,9 +191,10 @@ describe('comptage de la caisse', () => {
       { id: 'a2', membre_id: membres[1].id, tour_id: null, type: 'autre', montant: 500, motif: '', payee: true, date_paiement: '2020-01-01T10:00:00.000Z', annulee: false, motif_annulation: null, saisie_par: null, created_at: '', moyen: null },
     );
     const att = attenduSeance(d, t);
-    expect(att).toMatchObject({ cotisations: 5000, amendes: 250, prevu: 7500 });
-    // en main : la cotisation en espèces ; sur le téléphone : la cotisation et l'amende par mobile money
-    expect(att).toMatchObject({ especes: 2500, mobile: 2750, cotisationsEspeces: 2500, cotisationsMobile: 2500, amendesMobile: 250, amendesEspeces: 0 });
+    // l'amende réglée en 2020, sans séance depuis : comptée à cette séance (sinon, elle n'apparaîtrait dans aucun comptage)
+    expect(att).toMatchObject({ cotisations: 5000, amendes: 750, prevu: 7500 });
+    // en main : la cotisation et l'amende en espèces ; sur le téléphone : la cotisation et l'amende par mobile money
+    expect(att).toMatchObject({ especes: 3000, mobile: 2750, cotisationsEspeces: 2500, cotisationsMobile: 2500, amendesMobile: 250, amendesEspeces: 500 });
     expect(ecartComptage(5000, 5000).verdict).toBe('ok');
     expect(ecartComptage(5000, 4000)).toEqual({ ecart: -1000, verdict: 'manque' });
     expect(ecartComptage(250, 750)).toEqual({ ecart: 500, verdict: 'surplus' });

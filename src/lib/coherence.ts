@@ -1,4 +1,4 @@
-import { estHote } from './rules';
+import { estHote, membreALaDate } from './rules';
 import type { Data, Op, StatutTour, Tour } from './types';
 
 /**
@@ -14,6 +14,8 @@ export interface Probleme {
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Un moment (date et heure ISO) : « 2027-01-10T13:05:00.000Z ». */
+const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 export function problemes(d: Data): Probleme[] {
   const res: Probleme[] = [];
@@ -86,6 +88,9 @@ export function problemes(d: Data): Probleme[] {
     const t = tours.get(c.tour_id);
     if (!t) p(`cot-tour:${c.tour_id}/${c.membre_id}`, 'Une cotisation est notée pour un tour qui n’existe pas.');
     if (!membres.has(c.membre_id)) p(`cot-membre:${c.tour_id}/${c.membre_id}`, 'Une cotisation est notée pour une personne qui n’existe pas.');
+    // sans date, on ne saurait pas à quelle séance compter cet argent
+    if (c.payee && !MOMENT.test(c.date_paiement ?? '')) p(`cot-date:${c.tour_id}/${c.membre_id}`, 'Une cotisation versée doit avoir sa date de paiement.');
+    if (c.payee && c.date_complement && c.date_complement < (c.date_paiement ?? '')) p(`cot-date-complement:${c.tour_id}/${c.membre_id}`, 'Le complément ne peut pas être versé avant la cotisation.');
   }
 
   // --- Amendes
@@ -95,6 +100,8 @@ export function problemes(d: Data): Probleme[] {
     if (a.tour_id && !tours.has(a.tour_id)) p(`amende-tour:${a.id}`, 'Une amende est rattachée à un tour qui n’existe pas.');
     if (a.payee && a.annulee) p(`amende-payee-annulee:${a.id}`, 'Une amende payée ne peut pas être annulée : rembourse-la d’abord (retire le paiement).');
     if (a.payee && a.montant === null) p(`amende-sans-montant:${a.id}`, 'On ne peut pas encaisser une amende dont le montant n’est pas fixé.');
+    if (a.payee && !MOMENT.test(a.date_paiement ?? '')) p(`amende-date:${a.id}`, 'Une amende payée doit avoir sa date de paiement.');
+    if (a.montant !== null && !(Number.isFinite(a.montant) && a.montant > 0)) p(`amende-montant:${a.id}`, 'Le montant d’une amende doit être un nombre positif.');
     if (!a.annulee && a.tour_id && (a.type === 'retard' || a.type === 'absences')) {
       const k = `${a.type}/${a.tour_id}/${a.membre_id}`;
       if (actives.has(k)) p(`amende-double:${k}`, `${nomMembre(a.membre_id)} a déjà une amende ${a.type === 'retard' ? 'de retard' : "d'absences"} pour ce tour.`);
@@ -153,6 +160,10 @@ export function transitionsInterdites(avant: Data, apres: Data, aujourdhui?: str
               : `Le tour n°${t.numero} ne peut pas passer de « ${a.statut} » à « ${t.statut} ».`,
       });
     }
+    if (a && (a.hote_1 !== t.hote_1 || a.hote_2 !== t.hote_2))
+      for (const h of [t.hote_1, t.hote_2])
+        if (h && apres.presences.some((p) => p.tour_id === t.id && p.membre_id === h && p.statut === 'absente'))
+          res.push({ cle: `hote-absente:${t.id}`, message: `${apres.membres.find((m) => m.id === h)?.nom ?? 'Cette personne'} est notée absente au tour n°${t.numero} : elle ne peut pas en être l'hôte.` });
     if (a && a.statut === 'termine' && (a.hote_1 !== t.hote_1 || a.hote_2 !== t.hote_2)) {
       res.push({ cle: `tour-hotes-fige:${t.id}`, message: `Le tour n°${t.numero} est terminé : ses hôtes ne changent plus.` });
     }
@@ -199,6 +210,11 @@ export function transitionsInterdites(avant: Data, apres: Data, aujourdhui?: str
       res.push({ cle: `cot-montant:${t.id}`, message: `La cotisation du tour n°${t.numero} est de ${m} FCFA (${m! / nb} pour chaque hôte) : ${x.montant} ne correspond pas.` });
     if (x.moyen && x.moyen !== 'especes' && x.moyen !== 'mobile_money') res.push({ cle: `cot-moyen:${t.id}`, message: 'Moyen de paiement inconnu.' });
     if (estHote(t, x.membre_id)) res.push({ cle: `cot-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne cotise pas, elle reçoit.` });
+    // l'argent d'une personne qui n'était pas de la famille à la date du tour ne serait compté nulle part
+    const qui = apres.membres.find((m) => m.id === x.membre_id);
+    const notee = apres.presences.some((p) => p.tour_id === t.id && p.membre_id === x.membre_id && p.statut);
+    if (qui && !membreALaDate(qui, t.date) && !notee)
+      res.push({ cle: `cot-hors:${t.id}`, message: `${qui.nom} ne faisait pas partie de la famille le jour du tour n°${t.numero} : elle n'y cotise pas.` });
     // une dette réglée plus tard (complément) : la part d'une hôte, qui complète la cotisation
     if (x.complement !== null && x.complement !== undefined) {
       const ok = !!x.complement_pour && estHote(t, x.complement_pour) && !!x.date_complement && !x.pour_hote && (m === null || x.complement === m / nb);

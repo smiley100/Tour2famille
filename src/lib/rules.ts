@@ -79,6 +79,9 @@ export function permissionEnAttente(data: Data, membreId: string): boolean {
   return data.demandes.some((d) => d.membre_id === membreId && d.type === 'permission' && d.statut === 'en_attente');
 }
 
+/** Le motif d'une amende « 2 absences » annulée d'elle-même (permission acceptée après coup, présence corrigée). */
+export const MOTIF_CADUQUE = 'La règle ne s’applique plus (permission acceptée ou présence corrigée)';
+
 export interface CasAbsences {
   membre_id: string;
   tours: Tour[]; // les deux tours manqués
@@ -126,7 +129,9 @@ export function analyseAbsences(data: Data, avantTourId?: string): AnalyseAbsenc
       }
       serie.push(t);
       if (serie.length === 2) {
-        const amende = data.amendes.find((a) => a.type === 'absences' && a.membre_id === m.id && a.tour_id === t.id) ?? null;
+        const toutes = data.amendes.filter((a) => a.type === 'absences' && a.membre_id === m.id && a.tour_id === t.id);
+        // celle qui compte : l'amende en cours, sinon la décision « ne pas appliquer » (une annulation automatique ne décide rien)
+        const amende = toutes.find((a) => !a.annulee) ?? toutes.find((a) => a.motif_annulation !== MOTIF_CADUQUE) ?? null;
         cas.push({ membre_id: m.id, tours: serie, tour: t, amende });
         serie = [];
       }
@@ -194,10 +199,15 @@ function hotesCouvertes(t: Tour, c: { pour_hote: string | null } | undefined): s
   return c.pour_hote && hotes.includes(c.pour_hote) ? [c.pour_hote] : hotes;
 }
 
-/** Les hôtes couvertes le jour J (sans le complément versé plus tard). */
+/** Le jour où la part de l'hôte h a été versée (le complément pour elle, ou la cotisation elle-même), ou null. */
+function verseePourLe(t: Tour, c: Cotisation | undefined, h: string): string | null {
+  if (!c || !hotesCouvertes(t, c).includes(h)) return null;
+  return (c.complement_pour === h && c.date_complement ? c.date_complement : c.date_paiement) ?? t.date;
+}
+
+/** Les hôtes couvertes le jour J : une part versée plus tard (complément, ou toute la cotisation) est une dette réglée après coup. */
 function hotesCouvertesJourJ(t: Tour, c: Cotisation | undefined): string[] {
-  const toutes = hotesCouvertes(t, c);
-  return c?.complement_pour && c.date_complement ? toutes.filter((h) => h !== c.complement_pour) : toutes;
+  return hotesCouvertes(t, c).filter((h) => (verseePourLe(t, c, h) ?? '').slice(0, 10) <= t.date);
 }
 
 // Calcul refait seulement quand les données changent (les écrans le demandent pour chaque tour)
@@ -253,7 +263,7 @@ export function suiviCotisations(data: Data): Suivi {
         }
         if (!jourJ.includes(h) && t.statut === 'termine') {
           const k = `${p.id}>${h}`;
-          const regleeLe = couvertes.includes(h) ? (c?.date_complement ?? '') : null;
+          const regleeLe = verseePourLe(t, c, h);
           dettes.set(k, [...(dettes.get(k) ?? []), { tour: t, membre_id: p.id, hote: h, montant: part, regleeLe }]);
         }
       }
@@ -556,7 +566,7 @@ export function anneesDisponibles(data: Data): number[] {
 export interface AttenduSeance {
   /** Cotisations cochées « payé » pour ce tour (l'argent remis aux hôtes). */
   cotisations: number | null;
-  /** Amendes marquées réglées le jour du tour (l'argent gardé par la trésorerie). */
+  /** Amendes réglées depuis la séance précédente (l'argent gardé par la trésorerie). */
   amendes: number;
   amendesPayees: Amende[];
   /** Ce qu'on aurait si tout le monde avait cotisé. */
@@ -569,48 +579,100 @@ export interface AttenduSeance {
   cotisationsMobile: number;
   amendesEspeces: number;
   amendesMobile: number;
-  /** Dettes d'anciens tours réglées ce jour-là (l'argent est dans la caisse, il revient aux hôtes de ces tours). */
-  rattrapages: (Cotisation & { versementsDuJour: { jour: string; montant: number; moyen: Moyen }[] })[];
+  /** Dettes d'anciens tours réglées depuis la séance précédente (l'argent est dans la caisse, il revient aux hôtes de ces tours). */
+  rattrapages: (Cotisation & { versementsDuJour: { jour: string; montant: number; moyen: Moyen; pour: string[] }[] })[];
   rattrapagesEspeces: number;
   rattrapagesMobile: number;
+  /** Chaque versement compté à cette séance. */
+  detail: Encaissement[];
+}
+
+/** Un mouvement d'argent reçu par la caisse : une cotisation (ou son complément), ou une amende réglée. */
+export interface Encaissement {
+  quoi: 'cotisation' | 'amende';
+  /** Le tour de la cotisation, ou de l'amende (null : amende sans tour). */
+  tour_id: string | null;
+  membre_id: string;
+  jour: string;
+  montant: number;
+  moyen: Moyen;
+  /** Pour une cotisation : l'hôte (ou les deux) à qui revient ce versement. */
+  pour: string[];
+  cotisation?: Cotisation;
+  amende?: Amende;
+}
+
+/** Tout l'argent reçu, versement par versement (une cotisation complétée plus tard compte deux versements). */
+export function encaissements(data: Data): Encaissement[] {
+  const tours = new Map(data.tours.map((t) => [t.id, t]));
+  const res: Encaissement[] = [];
+  for (const c of data.cotisations) {
+    if (!c.payee || !tours.has(c.tour_id)) continue;
+    const t = tours.get(c.tour_id)!;
+    const toutes = hotesCouvertes(t, c);
+    versements(data, c).forEach((v, i) => {
+      // le complément va à l'hôte pour qui il est versé ; le reste, aux autres
+      const pour = i === 1 ? [c.complement_pour!] : toutes.filter((h) => !(c.complement && c.date_complement && h === c.complement_pour));
+      if (v.montant) res.push({ quoi: 'cotisation', tour_id: c.tour_id, membre_id: c.membre_id, jour: v.jour, montant: v.montant, moyen: v.moyen, pour, cotisation: c });
+    });
+  }
+  for (const a of data.amendes) {
+    if (!a.payee || a.annulee || !a.montant) continue;
+    res.push({ quoi: 'amende', tour_id: a.tour_id, membre_id: a.membre_id, jour: (a.date_paiement ?? '').slice(0, 10), montant: a.montant, moyen: a.moyen === 'mobile_money' ? 'mobile_money' : 'especes', pour: [], amende: a });
+  }
+  return res;
+}
+
+/**
+ * La séance où l'on compte l'argent reçu un jour donné : la première séance (tour non annulé) ce jour-là ou après.
+ * Ainsi chaque franc est compté une fois, et une seule : même un transfert reçu un mardi, entre deux tours,
+ * est compté à la séance suivante. (null : aucune séance prévue après ce jour, il sera compté plus tard.)
+ */
+export function seanceDeComptage(data: Data, jour: string): Tour | null {
+  return trierTours(data.tours.filter((t) => t.statut !== 'annule')).find((t) => t.date >= jour) ?? null;
+}
+
+/** Ce paiement (fait à ce moment-là) est-il déjà dans un comptage enregistré ? Si oui, la séance concernée. */
+export function dejaCompte(data: Data, moment: string | null | undefined): Tour | null {
+  if (!moment) return null;
+  const s = seanceDeComptage(data, moment.slice(0, 10));
+  return s && (data.comptages ?? []).some((c) => c.tour_id === s.id && c.created_at >= moment) ? s : null;
 }
 
 /** Ce que l'appli attend dans la caisse pour une séance : à comparer avec l'argent réellement compté. */
 export function attenduSeance(data: Data, tour: Tour): AttenduSeance {
   const c = cagnotte(data, tour);
-  const ids = new Set(c.cotisantes.map((m) => m.id));
-  // ce qui a été versé pour ce tour jusqu'au jour J (une dette réglée plus tard est comptée le jour où elle est payée)
-  const tours = new Map(data.tours.map((t) => [t.id, t]));
-  const aCeJour = data.cotisations
-    .filter((x) => x.tour_id === tour.id && x.payee && ids.has(x.membre_id))
-    .flatMap((x) => versements(data, x).filter((v) => v.jour <= tour.date));
-  const rattrapages = data.cotisations
-    .filter((x) => x.tour_id !== tour.id && x.payee && tours.has(x.tour_id))
-    .map((x) => ({ ...x, versementsDuJour: versements(data, x).filter((v) => v.jour === tour.date) }))
-    .filter((x) => x.versementsDuJour.length > 0);
-  const du = rattrapages.flatMap((x) => x.versementsDuJour);
-  const rattrapagesMobile = du.filter((v) => v.moyen === 'mobile_money').reduce((s, v) => s + v.montant, 0);
-  const rattrapagesEspeces = du.filter((v) => v.moyen !== 'mobile_money').reduce((s, v) => s + v.montant, 0);
-  const mobile = <T extends { moyen?: string | null }>(x: T) => x.moyen === 'mobile_money';
-  const amendesPayees = data.amendes.filter((a) => a.payee && !a.annulee && (a.date_paiement ?? '').startsWith(tour.date));
-  const cotisationsMobile = c.montant === null ? 0 : aCeJour.filter(mobile).reduce((s, v) => s + v.montant, 0);
-  const cotisationsEspeces = c.montant === null ? 0 : aCeJour.filter((v) => !mobile(v)).reduce((s, v) => s + v.montant, 0);
-  const amendesMobile = amendesPayees.filter(mobile).reduce((s, a) => s + (a.montant ?? 0), 0);
-  const amendesEspeces = amendesPayees.filter((a) => !mobile(a)).reduce((s, a) => s + (a.montant ?? 0), 0);
+  const ordre = trierTours(data.tours.filter((t) => t.statut !== 'annule'));
+  const ici = (jour: string) => (ordre.find((t) => t.date >= jour) ?? null)?.id === tour.id;
+  const tout = encaissements(data).filter((e) => ici(e.jour));
+  const mobile = (e: { moyen: Moyen }) => e.moyen === 'mobile_money';
+  const somme = (l: Encaissement[]) => l.reduce((s, e) => s + e.montant, 0);
+  // les cotisations de ce tour ; les dettes d'autres tours réglées depuis la séance précédente ; les amendes réglées
+  const cot = tout.filter((e) => e.quoi === 'cotisation' && e.tour_id === tour.id);
+  const autres = tout.filter((e) => e.quoi === 'cotisation' && e.tour_id !== tour.id);
+  const am = tout.filter((e) => e.quoi === 'amende');
+  const parCotisation = new Map<string, AttenduSeance['rattrapages'][number]>();
+  for (const e of autres) {
+    const k = e.cotisation!.tour_id + '/' + e.membre_id;
+    const x = parCotisation.get(k) ?? { ...e.cotisation!, versementsDuJour: [] };
+    x.versementsDuJour.push({ jour: e.jour, montant: e.montant, moyen: e.moyen, pour: e.pour });
+    parCotisation.set(k, x);
+  }
   return {
-    cotisations: c.encaisse,
-    amendes: amendesMobile + amendesEspeces,
-    amendesPayees,
+    cotisations: c.montant === null ? c.encaisse : somme(cot),
+    amendes: somme(am),
+    amendesPayees: am.map((e) => e.amende!),
     prevu: c.prevu,
-    especes: cotisationsEspeces + amendesEspeces + rattrapagesEspeces,
-    mobile: cotisationsMobile + amendesMobile + rattrapagesMobile,
-    cotisationsEspeces,
-    cotisationsMobile,
-    amendesEspeces,
-    amendesMobile,
-    rattrapages,
-    rattrapagesEspeces,
-    rattrapagesMobile,
+    especes: somme(tout.filter((e) => !mobile(e))),
+    mobile: somme(tout.filter(mobile)),
+    cotisationsEspeces: somme(cot.filter((e) => !mobile(e))),
+    cotisationsMobile: somme(cot.filter(mobile)),
+    amendesEspeces: somme(am.filter((e) => !mobile(e))),
+    amendesMobile: somme(am.filter(mobile)),
+    rattrapages: [...parCotisation.values()],
+    rattrapagesEspeces: somme(autres.filter((e) => !mobile(e))),
+    rattrapagesMobile: somme(autres.filter(mobile)),
+    detail: tout,
   };
 }
 

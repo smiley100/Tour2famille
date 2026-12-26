@@ -55,7 +55,8 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
   const cot = (id: string) => data.cotisations.find((c) => c.tour_id === tour.id && c.membre_id === id && c.payee);
   const payees = cag.cotisantes.filter((m) => cot(m.id));
   const nonPayees = cag.cotisantes.filter((m) => !cot(m.id) && attenduDe(data, tour, m.id) !== 0);
-  const viaMobile = payees.filter((m) => cot(m.id)?.moyen === 'mobile_money');
+  // chaque transfert compté à cette séance (cotisation du tour, dette d'un ancien tour, amende)
+  const viaMobile = att.detail.filter((e) => e.moyen === 'mobile_money');
   const anciens = (data.comptages ?? []).filter((c) => c.tour_id === tour.id).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   const saisie = (set: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => set(e.target.value.replace(/[^\d\s]/g, ''));
 
@@ -116,12 +117,11 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
           <b>{fcfa(att.mobile)}</b>
         </div>
         <div className="texte-doux petit">
-          {viaMobile.length === 0 && att.amendesMobile === 0
+          {viaMobile.length === 0
             ? 'Personne n’a été cochée « mobile money ».'
-            : [
-                ...viaMobile.map((m) => `${nomMembre(data, m.id)} (${fcfa(cot(m.id)?.montant ?? cag.montant)})`),
-                ...att.amendesPayees.filter((a) => a.moyen === 'mobile_money').map((a) => `amende ${nomMembre(data, a.membre_id)} (${fcfa(a.montant)})`),
-              ].join(' · ')}
+            : viaMobile
+                .map((e) => `${e.quoi === 'amende' ? 'amende ' : e.tour_id !== tour.id ? 'dette ' : ''}${nomMembre(data, e.membre_id)} (${fcfa(e.montant)})`)
+                .join(' · ')}
         </div>
         <Champ label="Reçu sur le téléphone (FCFA)">
           <input className="input input-gros" inputMode="numeric" value={mob} onChange={saisie(setMob)} placeholder={att.mobile ? 'Ex. 5 000' : '0'} />
@@ -143,14 +143,14 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
         <div className="texte-doux petit">Les amendes restent dans la caisse de la famille.</div>
         {att.rattrapages.length > 0 && (
           <div className="petit" style={{ marginTop: 6 }}>
-            <b>Dettes d'anciens tours réglées aujourd'hui</b> (à remettre aux hôtes de ces tours) :
+            <b>Dettes d'anciens tours réglées depuis la dernière séance</b> (à remettre aux hôtes de ces tours) :
             <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
               {att.rattrapages.map((x) => {
                 const t = data.tours.find((y) => y.id === x.tour_id)!;
                 return (
                   <li key={x.tour_id + x.membre_id}>
                     {nomMembre(data, x.membre_id)} · tour n°{t.numero} ·{' '}
-                    {x.versementsDuJour.map((v) => `${fcfa(v.montant)} ${icone(v.moyen)}`).join(' + ')} → {x.pour_hote ? nomMembre(data, x.pour_hote) : binome(data, t)}
+                    {x.versementsDuJour.map((v) => `${fcfa(v.montant)} ${icone(v.moyen)} → ${v.pour.length === 2 ? binome(data, t) : v.pour.map((h) => nomMembre(data, h)).join(', ')}`).join(' · ')}
                   </li>
                 );
               })}

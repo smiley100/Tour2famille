@@ -259,7 +259,7 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
           </div>
         ) : du === 0 && !cotise ? (
           <div className="btn statut-abs" style={{ cursor: 'default', fontSize: '0.85rem' }}>
-            Rien à verser (réciprocité)
+            Rien à verser ce tour
           </div>
         ) : tres && !cotise ? (
           <div className="rangee" style={{ flexWrap: 'nowrap', gap: 4 }}>

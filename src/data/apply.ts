@@ -1,4 +1,4 @@
-import { amendeRetard, estHote, participants } from '../lib/rules';
+import { MOTIF_CADUQUE, amendeRetard, analyseAbsences, estHote, participants } from '../lib/rules';
 import { heure, uuid } from '../lib/base';
 import { TABLE_KEYS, type Amende, type Data, type Op, type Presence, type TableName, type Tour } from '../lib/types';
 
@@ -109,10 +109,13 @@ function defaults(table: TableName, ctx: ApplyCtx): Row {
 
 function afterWrite(data: Data, table: TableName, before: Row | null, after: Row, ctx: ApplyCtx): Data {
   if (table === 'presences') {
-    return syncAmendeRetard(data, after.tour_id as string, after.membre_id as string, ctx);
+    return syncAmendesAbsences(syncAmendeRetard(data, after.tour_id as string, after.membre_id as string, ctx), ctx);
   }
-  // L'heure du tour change : les retards déjà notés sont recalculés avec la nouvelle heure (sauf tour terminé ou annulé)
-  if (table === 'tours' && before && before.heure_debut !== after.heure_debut && (after.statut === 'a_venir' || after.statut === 'en_cours')) {
+  // Une permission acceptée (ou retirée) : les amendes « 2 absences » qui ne tiennent plus sont annulées
+  if (table === 'demandes' || table === 'tours') data = syncAmendesAbsences(data, ctx);
+  // L'heure du tour ou ses hôtes changent : les retards déjà notés sont recalculés (une hôte n'a pas de retard), sauf tour terminé ou annulé
+  const change = (k: string) => before && before[k] !== after[k];
+  if (table === 'tours' && (change('heure_debut') || change('hote_1') || change('hote_2')) && (after.statut === 'a_venir' || after.statut === 'en_cours')) {
     return recalculerRetards(data, after.id as string, ctx);
   }
   // Les montants ou l'heure limite changent : on recalcule les séances en cours (les tours terminés gardent leurs amendes)
@@ -120,6 +123,23 @@ function afterWrite(data: Data, table: TableName, before: Row | null, after: Row
     return data.tours.filter((t) => t.statut === 'en_cours').reduce((d, t) => recalculerRetards(d, t.id, ctx), data);
   }
   return data;
+}
+
+/**
+ * Une amende « 2 absences de suite » pas encore payée dont la règle ne s'applique plus (permission acceptée après coup,
+ * présence corrigée) est annulée, avec la raison. Une amende déjà payée n'est pas touchée (à rembourser à la main).
+ */
+export function syncAmendesAbsences(data: Data, _ctx: ApplyCtx): Data {
+  const aVerifier = data.amendes.filter((a) => a.type === 'absences' && !a.payee && !a.annulee && a.tour_id);
+  if (aVerifier.length === 0) return data;
+  const cas = analyseAbsences(data).cas;
+  const tiennent = new Set(cas.map((c) => c.membre_id + '/' + c.tour.id));
+  const caduques = new Set(aVerifier.filter((a) => !tiennent.has(a.membre_id + '/' + a.tour_id)).map((a) => a.id));
+  if (caduques.size === 0) return data;
+  return {
+    ...data,
+    amendes: data.amendes.map((a) => (caduques.has(a.id) ? { ...a, annulee: true, motif_annulation: MOTIF_CADUQUE } : a)),
+  };
 }
 
 function recalculerRetards(data: Data, tourId: string, ctx: ApplyCtx): Data {

@@ -1,4 +1,5 @@
-import { posteComplet, type Compte, type Data, type Op, type Poste } from './types';
+import { posteComplet, type Compte, type Cotisation, type Data, type Op, type Poste } from './types';
+import { dejaCompte, versements } from './rules';
 
 export interface Droits {
   admin: boolean;
@@ -86,6 +87,8 @@ export function conflitInteret(data: Data, c: Compte | null, op: Op): string | n
   if (op.kind === 'update' && op.table === 'comptes' && op.patch.membre_id && data.comptes.some((x) => x.id !== op.key.id && x.membre_id === op.patch.membre_id))
     return 'Ce nom est déjà relié à un autre compte du bureau.';
   if (!c || c.est_admin || op.kind === 'rpc') return null;
+  const verrou = paiementVerrouille(data, op);
+  if (verrou) return verrou;
   const moi = c.membre_id;
   const ligne = (table: 'amendes' | 'demandes', id: unknown) => (data[table] as { id: string; membre_id: string }[]).find((x) => x.id === id);
   if (op.table === 'amendes') {
@@ -111,6 +114,36 @@ export function conflitInteret(data: Data, c: Compte | null, op: Op): string | n
 }
 
 /** Deux places par poste : une titulaire, une remplaçante. Vrai aussi pour l'administratrice. */
+/**
+ * Un paiement déjà compté (comptage de la séance enregistré) ne se retire plus et ne change plus,
+ * sauf par l'administratrice (tout est noté au journal). Ajouter un complément reste possible.
+ */
+function paiementVerrouille(data: Data, op: Op): string | null {
+  if (op.kind === 'rpc' || (op.table !== 'amendes' && op.table !== 'cotisations')) return null;
+  const msg = (s: { numero: number; date: string }) =>
+    `Ce paiement est déjà dans le comptage de la séance n°${s.numero} (${s.date.split('-').reverse().join('/')}) : seule l’administratrice peut le retirer ou le changer.`;
+  if (op.table === 'amendes') {
+    if (op.kind !== 'update') return null;
+    const a = data.amendes.find((x) => x.id === op.key.id);
+    if (!a?.payee) return null;
+    const touche = (op.patch.payee !== undefined && !op.patch.payee) || ['montant', 'moyen', 'date_paiement', 'annulee', 'membre_id'].some((k) => k in op.patch && (op.patch as Record<string, unknown>)[k] !== (a as unknown as Record<string, unknown>)[k]);
+    const s = touche ? dejaCompte(data, a.date_paiement) : null;
+    return s ? msg(s) : null;
+  }
+  const cle = op.kind === 'update' ? op.key : op.kind === 'insert' || op.kind === 'upsert' ? op.row : null;
+  if (!cle) return null;
+  const avant = data.cotisations.find((x) => x.tour_id === cle.tour_id && x.membre_id === cle.membre_id);
+  if (!avant?.payee) return null;
+  const apres = { ...avant, ...(op.kind === 'update' ? op.patch : op.row) } as Cotisation;
+  // chaque versement déjà compté doit se retrouver tel quel après la modification
+  const apresV = apres.payee ? versements(data, apres) : [];
+  for (const [v, moment] of versements(data, avant).map((v, i) => [v, i === 0 ? avant.date_paiement : avant.date_complement] as const)) {
+    const s = dejaCompte(data, moment);
+    if (s && !apresV.some((w) => w.jour === v.jour && w.montant === v.montant && w.moyen === v.moyen)) return msg(s);
+  }
+  return null;
+}
+
 export function placeOccupee(data: Data, op: Op): string | null {
   if (op.kind !== 'update' || op.table !== 'comptes') return null;
   const avant = data.comptes.find((x) => x.id === op.key.id);

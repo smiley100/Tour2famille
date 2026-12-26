@@ -402,7 +402,7 @@ describe("garde-fous sur l'argent", () => {
         { kind: 'update', table: 'demandes', key: { id: 'd1' }, patch: { statut: 'acceptee' } },
         { kind: 'insert', table: 'demandes', row: { id: 'd2', membre_id: 'm2', type: 'permission', tours: [], statut: 'acceptee' } },
         { kind: 'update', table: 'comptes', key: { id: tres.compteId }, patch: { membre_id: 'm2' } },
-        { kind: 'update', table: 'amendes', key: { id: 'a1' }, patch: { payee: true } }, // payer sa propre amende : oui
+        { kind: 'update', table: 'amendes', key: { id: 'a1' }, patch: { payee: true, date_paiement: '2027-01-10T14:00:00.000Z', moyen: 'especes' } }, // payer sa propre amende : oui
         { kind: 'update', table: 'amendes', key: { id: 'a2' }, patch: { annulee: true, motif_annulation: 'erreur' } }, // celle d'une autre : oui
       ],
     });
