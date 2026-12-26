@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { traiter, type Reponse } from './core';
+import { empreinteCode } from '../data/sheets';
 import { etatVide, stockageMemoire, type EtatMemoire } from './memoire';
 
 // Les dates des tours de test sont en 2027 : on se place au milieu de la saison (le temps continue de passer)
@@ -33,10 +35,20 @@ function preparer(etat: EtatMemoire) {
 }
 
 describe('le gardien (serveur Google Sheets)', () => {
-  it('refuse tout sans le bon code de la famille', () => {
+  it('refuse tout sans le bon code de la famille', async () => {
     const { st } = serveur();
     expect(traiter({ action: 'charger', code: 'MAUVAIS' }, st)).toMatchObject({ ok: false, erreur: 'code' });
     expect(traiter({ action: 'charger', code: 'test 1234' }, st)).toMatchObject({ ok: true }); // casse et espaces ignorés
+    // l'appli envoie l'empreinte du code, jamais le code ; la même que celle que calcule le téléphone
+    const empreinte = createHash('sha256').update('tour-de-famille:TEST1234').digest('hex');
+    expect(await empreinteCode('test-1234')).toBe(empreinte);
+    expect(traiter({ action: 'charger', empreinte }, st)).toMatchObject({ ok: true });
+    expect(traiter({ action: 'charger', empreinte: empreinte.toUpperCase() }, st)).toMatchObject({ ok: true });
+    expect(traiter({ action: 'charger', empreinte: createHash('sha256').update('tour-de-famille:TEST1235').digest('hex') }, st)).toMatchObject({ ok: false, erreur: 'code' });
+    // l'empreinte prime : un bon code en plus d'une mauvaise empreinte ne passe pas
+    expect(traiter({ action: 'charger', empreinte: 'abc', code: CODE }, st)).toMatchObject({ ok: false, erreur: 'code' });
+    // une clé de photo ne se prend pas pour le code
+    expect(traiter({ action: 'photo', cle: 'famille' }, st)).toMatchObject({ ok: false, erreur: 'code' });
   });
 
   it('le premier compte du bureau est administratrice, les suivantes sont en attente', () => {

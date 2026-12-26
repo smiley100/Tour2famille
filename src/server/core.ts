@@ -171,8 +171,11 @@ export function traiter(req: unknown, st: Stockage): Reponse {
     if (!req || typeof req !== 'object') return err('requete', 'Demande invalide.');
     const r = req as Row;
     if (r.action === 'ping') return { ok: true, app: 'tour-de-famille' };
+    // Le téléphone envoie l'empreinte du code (jamais le code lui-même) ; le code tel quel n'est accepté que
+    // des anciennes versions de l'appli, le temps qu'elles se mettent à jour.
     const attendu = normaliserCode(st.propriete('CODE_FAMILLE'));
-    if (!attendu || !egal(normaliserCode(r.code), attendu)) return err('code', 'Le code de la famille est incorrect.');
+    const bon = typeof r.empreinte === 'string' ? egal(r.empreinte.toLowerCase(), st.sha256('tour-de-famille:' + attendu)) : egal(normaliserCode(r.code), attendu);
+    if (!attendu || !bon) return err('code', 'Le code de la famille est incorrect.');
 
     switch (r.action) {
       case 'version':

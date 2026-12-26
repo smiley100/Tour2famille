@@ -8,12 +8,31 @@ import { EMPTY_DATA, type Data, type JournalEntry, type Op, type Poste } from '.
 const API = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
 export const sheetsConfigured = !!API && (API.startsWith('https://') || API.startsWith('http://localhost'));
 
-const K = { code: 'tdf-code-famille', jeton: 'tdf-jeton', compte: 'tdf-compte' };
+const K = { cle: 'tdf-cle-famille', ancienCode: 'tdf-code-famille', jeton: 'tdf-jeton', compte: 'tdf-compte' };
+
+/**
+ * Le code de la famille n'est jamais gardé ni envoyé tel quel : le téléphone n'en garde qu'une empreinte
+ * (SHA-256), et c'est elle que le gardien vérifie. (Le transport est en plus chiffré par https.)
+ */
+export const normaliserCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+export async function empreinteCode(code: string): Promise<string> {
+  const octets = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('tour-de-famille:' + normaliserCode(code)));
+  return [...new Uint8Array(octets)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 export const session = {
-  code: () => localStorage.getItem(K.code),
-  setCode: (c: string) => localStorage.setItem(K.code, c.trim()),
-  oublierCode: () => localStorage.removeItem(K.code),
+  /** L'empreinte du code de la famille (ou rien : il faut taper le code). */
+  cle: () => localStorage.getItem(K.cle),
+  setCle: (c: string) => {
+    localStorage.setItem(K.cle, c);
+    localStorage.removeItem(K.ancienCode);
+  },
+  oublierCode: () => {
+    localStorage.removeItem(K.cle);
+    localStorage.removeItem(K.ancienCode);
+  },
+  /** Ancienne version de l'appli : le code était gardé tel quel. */
+  ancienCode: () => localStorage.getItem(K.ancienCode),
   jeton: () => localStorage.getItem(K.jeton),
   /** Fin de la session du bureau (le jeton contient sa date d'expiration). */
   expiration: (): number | null => {
@@ -32,15 +51,22 @@ export const session = {
   },
 };
 
-/** Lit le code de la famille dans le lien partagé (…?famille=ABCD-EFGH), puis l'efface de la barre d'adresse. */
-export function lireCodeDuLien() {
+/**
+ * Le lien partagé ne contient plus le code. Un ancien lien (…?famille=ABCD-EFGH) : on efface le code de la barre
+ * d'adresse (et de l'historique du navigateur) sans s'en servir ; la personne tape le code.
+ */
+export function effacerCodeDuLien() {
   const u = new URL(location.href);
-  const c = u.searchParams.get('famille');
-  if (c) {
-    session.setCode(c);
-    u.searchParams.delete('famille');
-    history.replaceState(null, '', u.pathname + u.search + u.hash);
-  }
+  if (!u.searchParams.has('famille')) return;
+  u.searchParams.delete('famille');
+  history.replaceState(null, '', u.pathname + u.search + u.hash);
+}
+
+/** Les téléphones qui avaient gardé le code tel quel le remplacent par son empreinte. */
+export async function migrerCode(): Promise<void> {
+  const ancien = session.ancienCode();
+  if (ancien && !session.cle()) session.setCle(await empreinteCode(ancien));
+  else if (ancien) localStorage.removeItem(K.ancienCode);
 }
 
 interface Rep {
@@ -67,7 +93,7 @@ async function appel(body: Record<string, unknown>, timeoutMs = 30000): Promise<
     res = await fetch(API!, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ code: session.code(), ...body }),
+      body: JSON.stringify({ empreinte: session.cle(), ...body }),
       redirect: 'follow',
       signal: ctrl.signal,
     });
@@ -89,9 +115,12 @@ async function appel(body: Record<string, unknown>, timeoutMs = 30000): Promise<
   return rep;
 }
 
+/** Vérifie le code tapé ; s'il est bon, le téléphone en garde l'empreinte (jamais le code). */
 export async function verifierCode(code: string): Promise<boolean> {
   try {
-    await appel({ action: 'version', code });
+    const cle = await empreinteCode(code);
+    await appel({ action: 'version', empreinte: cle });
+    session.setCle(cle);
     return true;
   } catch (e) {
     if (e instanceof ErreurServeur && e.raison === 'code') return false;

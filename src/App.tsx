@@ -11,7 +11,7 @@ import { EcranCode, EcranQuiEsTu } from './screens/Bienvenue';
 import { aller, useRoute, type Onglet } from './lib/nav';
 import { refresh, setCompteId, startStore, useStore } from './data/store';
 import { toast } from './data/toast';
-import { createSheetsBackend, lireCodeDuLien, session, sheetsConfigured } from './data/sheets';
+import { createSheetsBackend, effacerCodeDuLien, migrerCode, session, sheetsConfigured } from './data/sheets';
 import { demoDemandee, quitterDemo } from './data/modeDemo';
 import { createDemoBackend, currentPersona, PERSONAS, PERSONA_KEY, resetDemo } from './data/demo';
 
@@ -147,9 +147,20 @@ function finDeSession(): boolean {
 
 function AppGoogle() {
   const [code, setCode] = useState<string | null>(() => {
-    lireCodeDuLien();
-    return session.code();
+    effacerCodeDuLien();
+    return session.cle();
   });
+  // un téléphone qui gardait le code tel quel (ancienne version) : on le remplace par son empreinte
+  const [migration, setMigration] = useState(() => !!session.ancienCode());
+  useEffect(() => {
+    if (!migration) return;
+    migrerCode()
+      .catch(() => session.oublierCode())
+      .finally(() => {
+        setCode(session.cle());
+        setMigration(false);
+      });
+  }, [migration]);
   const { ready, loadError, loadRaison, moiId, me } = useStore();
 
   useEffect(() => {
@@ -166,12 +177,13 @@ function AppGoogle() {
     return () => clearInterval(id);
   }, [code]);
 
+  if (migration) return <Chargement erreur={null} />;
   if (!code || loadRaison === 'code') {
     return (
       <EcranCode
         refuse={loadRaison === 'code'}
         onOk={() => {
-          setCode(session.code());
+          setCode(session.cle());
           if (loadRaison === 'code') void refresh();
         }}
       />

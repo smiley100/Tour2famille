@@ -4,7 +4,7 @@ import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
 import { useApp } from '../data/hooks';
 import { refresh, setCompteId, setMoi, useStore } from '../data/store';
 import { toast } from '../data/toast';
-import { connexionBureau, ErreurServeur, inscriptionBureau, session, verifierCode, verifierConnexion, type Verification } from '../data/sheets';
+import { connexionBureau, ErreurServeur, inscriptionBureau, verifierCode, verifierConnexion, type Verification } from '../data/sheets';
 import { prenom } from '../lib/format';
 import { trierMembres } from '../lib/rules';
 import { POSTES, POSTE_LABEL, type Poste } from '../lib/types';
@@ -30,17 +30,15 @@ function Cadre({ logo, titre, sous, children }: { logo: string; titre: string; s
   );
 }
 
-/** Sans le lien de la famille : on demande le code (il est dans le lien partagé sur WhatsApp). */
+/** On tape le code de la famille (il n'est jamais dans le lien). Le téléphone n'en garde qu'une empreinte. */
 export function EcranCode({ onOk, refuse }: { onOk: () => void; refuse?: boolean }) {
   const [code, setCode] = useState('');
   const [attente, setAttente] = useState(false);
   const valider = async () => {
     setAttente(true);
     try {
-      if (await verifierCode(code)) {
-        session.setCode(code);
-        onOk();
-      } else toast('Ce code ne correspond pas. Vérifie-le avec l’administratrice.', 'error');
+      if (await verifierCode(code)) onOk();
+      else toast('Ce code ne correspond pas. Vérifie-le avec l’administratrice.', 'error');
     } catch (e) {
       toast(message(e), 'error');
     } finally {
@@ -50,14 +48,16 @@ export function EcranCode({ onOk, refuse }: { onOk: () => void; refuse?: boolean
   return (
     <Cadre logo="🌺" titre="Tour de famille" sous="Nos tours, nos cotisations, en toute transparence 💛">
       <h2>Bienvenue !</h2>
-      {refuse && <p className="bloc-vide" style={{ background: 'var(--corail-soft)', color: 'var(--corail-fonce)' }}>Le code de la famille a changé. Demande le nouveau lien.</p>}
-      <p>
-        Le plus simple : ouvre le <b>lien partagé sur le groupe WhatsApp</b> de la famille. Sinon, tape le code de la famille :
-      </p>
+      {refuse && <p className="bloc-vide" style={{ background: 'var(--corail-soft)', color: 'var(--corail-fonce)' }}>Le code de la famille a changé. Demande le nouveau code à l'administratrice.</p>}
+      <p>Tape le <b>code de la famille</b> (demande-le à l'administratrice). Tu ne le taperas qu'une fois sur ce téléphone.</p>
       <input
         className="input code-input"
         style={{ letterSpacing: '0.2em' }}
         autoCapitalize="characters"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        aria-label="Code de la famille"
         placeholder="ABCD-EFGH"
         value={code}
         onChange={(e) => setCode(e.target.value.toUpperCase())}

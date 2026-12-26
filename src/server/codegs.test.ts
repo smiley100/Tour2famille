@@ -115,6 +115,10 @@ describe('apps-script/Code.gs dans une imitation de Google', () => {
     expect(feuilles.find((f) => f.nom === 'codes')!.cachee).toBe(true);
 
     expect(appel({ action: 'charger', code: 'FAUX' }).ok).toBe(false);
+    // l'appli envoie l'empreinte du code (calculée avec le vrai SHA-256 de Google)
+    const empreinte = createHash('sha256').update('tour-de-famille:' + code.replace('-', '')).digest('hex');
+    expect(appel({ action: 'charger', empreinte }).ok).toBe(true);
+    expect(appel({ action: 'charger', empreinte: empreinte.replace(/.$/, '0') === empreinte ? empreinte.replace(/.$/, '1') : empreinte.replace(/.$/, '0') }).ok).toBe(false);
     const admin = appel({ action: 'inscription', code, nom: 'Rokhaya', telephone: '+221 77 123 45 67', pin: '2580' });
     expect(admin).toMatchObject({ ok: true, admin: true });
 

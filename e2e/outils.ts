@@ -29,9 +29,13 @@ export function surveiller(page: Page) {
   };
 }
 
+/** On ouvre le lien (sans code), puis on tape le code de la famille. */
 export async function ouvrirLienFamille(page: Page) {
   await page.addInitScript(() => localStorage.setItem('tdf-ouverture', 'non'));
-  await page.goto('./?famille=' + CODE_E2E);
+  await page.goto('./');
+  await page.getByLabel('Code de la famille').fill(CODE_E2E);
+  await page.getByRole('button', { name: 'Entrer' }).click();
+  await expect(page.getByLabel('Code de la famille')).toHaveCount(0);
 }
 
 export const panneau = (page: Page) => page.locator('.panneau').last();

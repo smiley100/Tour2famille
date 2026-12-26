@@ -13,7 +13,7 @@
 
 ## Why it's interesting
 
-- **Real users, real constraints.** It is built for about 20 relatives, mostly older women on Android phones with patchy mobile data. The budget is zero, and SMS and email logins are impossible. So members open a WhatsApp link and tap their name. Only the committee uses a 4-digit PIN, like the local mobile-money apps.
+- **Real users, real constraints.** It is built for about 20 relatives, mostly older women on Android phones with patchy mobile data. The budget is zero, and SMS and email logins are impossible. So members open the app's link, type the family code once, and tap their name. The code is never put in the link. The phone keeps and sends only a SHA-256 fingerprint of it, never the code itself. Only the committee uses a 4-digit PIN, like the local mobile-money apps.
 - **Zero-cost backend: Google Sheets as the database.** A Google Apps Script web app guards the spreadsheet. It enforces the permission matrix, runs the business rules, writes an audit log and takes a nightly backup to Drive. The family can still open the sheet and read their data.
 - **Offline-first.** Every tap is applied instantly (optimistic UI) and stored in a persistent outbox. The outbox is sent in batches when the network returns. Rejected writes are rolled back with a message.
 - **One rule engine, two runtimes.** The same TypeScript code computes late fines, the "two absences in a row" rule, the random pairing of hosts and the balances. It runs in the browser and inside Apps Script, bundled with esbuild into a single `Code.gs`.
@@ -24,7 +24,7 @@
 - **Data invariants, enforced on both sides.** `src/lib/coherence.ts` lists the rules that must always hold (no host paying or marked absent, no paid fine cancelled or re-priced, no finished tour reopened, no duplicate fine, no unknown member or tour, always one admin…). The server refuses any write that would break one, and the app runs the same check before sending, so offline phones get the same answer.
 - **Property-based test.** `invariants.test.ts` replays 7,500 random writes, good and bad, from every bureau role, and checks after each one that every invariant still holds, nothing was deleted, nobody wrote outside their rights, the app and the server gave the same verdict, and the change was logged. A full season (draw, late arrivals, contributions, closing, absences, leave, cash count, cancelled tour) is replayed to the franc in `saison.test.ts`.
 - **No silent failure.** A write refused by the server after the fact (sent offline) stays on screen until read; unsent changes are never dropped, even when the phone's storage is unreadable; a crashing screen shows a recovery page instead of a blank one.
-- **Tested where it matters.** 71 unit tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. 20 Playwright tests run real phone flows on every push, against the local backend (the bureau on two phones, the "it's not me" account bug, an offline write refused by the server, every demo role and tab, the séance, debts and offsetting, a newcomer, paying a debt later, cash vs mobile money, nothing opens before the day).
+- **Tested where it matters.** 71 unit tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. 22 Playwright tests run real phone flows on every push, against the local backend (the family code never in a link, sent or stored in clear, the bureau on two phones, the "it's not me" account bug, an offline write refused by the server, every demo role and tab, the séance, debts and offsetting, a newcomer, paying a debt later, cash vs mobile money, nothing opens before the day).
 
 ## Architecture
 
@@ -48,7 +48,7 @@ React 19 · TypeScript · Vite · vite-plugin-pwa (Workbox) · Google Apps Scrip
 npm install
 npm run dev      # demo mode
 npm test         # 71 unit tests
-npm run e2e      # 20 browser tests (Playwright)
+npm run e2e      # 22 browser tests (Playwright)
 npm run serveur  # local backend (family code WAXX-2027); then: VITE_API_URL=http://localhost:8787 npm run dev
 ```
 
@@ -58,7 +58,7 @@ I designed this app for my own family and built it in pair-programming with [Cla
 
 **My part**
 - Wrote the specification (in French): the tontine rules, the fines, the five committee roles, the four screens, the offline "gathering" mode.
-- Made the product and architecture decisions: members log in with a WhatsApp link and a tap on their name (no SMS, no e-mail); a free stack end to end, with Google Sheets as the database so the family can read their own data; two-factor authentication for the admin at *every* login; member photos visible only after the admin approves them; amounts editable from the app.
+- Made the product and architecture decisions: members log in with the app's link, the family code typed once, and a tap on their name (no SMS, no e-mail; the code never goes in a link); a free stack end to end, with Google Sheets as the database so the family can read their own data; two-factor authentication for the admin at *every* login; member photos visible only after the admin approves them; amounts editable from the app.
 - Deployed the backend (Apps Script) and the site (GitHub Pages), and asked for a security and business-logic audit before real money goes through it.
 
 **The agent's part:** the code and the tests, written to that specification, and the end-to-end checks.
@@ -84,9 +84,9 @@ Elle s'installe sur le téléphone comme une application (PWA), fonctionne même
 |---|---|
 | **Les données** | Un classeur **Google Sheets** sur le Drive de l'administratrice (une feuille par sujet : membres, tours, présences…). Gratuit. |
 | **Le gardien** | Un petit **script Google** (Apps Script) attaché au classeur. C'est lui qui écrit dans le classeur et qui vérifie les droits de chacune. Personne n'écrit directement dans le classeur depuis l'application. |
-| **Les membres** | Reçoivent **le lien sur le groupe WhatsApp**, l'ouvrent, touchent leur nom. C'est tout : rien à taper, pas de compte. Elles voient tout, ne modifient rien. |
+| **Les membres** | Ouvrent **le lien de l'application**, tapent **une seule fois** le code de la famille, puis touchent leur nom. Pas de compte. Elles voient tout, ne modifient rien. |
 | **Le bureau** | Chaque responsable crée une fois un **code secret à 4 chiffres** (comme Wave / Orange Money) avec son numéro. L'administratrice valide son poste. Code oublié → l'administratrice en donne un nouveau. |
-| **Sécurité** | Sans le code de la famille (contenu dans le lien WhatsApp), on ne voit rien. Les droits (qui peut modifier quoi) sont vérifiés par le gardien, pas par le téléphone. Les codes secrets ne sont jamais enregistrés en clair. |
+| **Sécurité** | Sans le code de la famille, on ne voit rien. Le code n'est **jamais dans le lien** : le téléphone n'en garde et n'en envoie qu'une empreinte chiffrée (SHA-256), jamais le code lui-même. Les droits (qui peut modifier quoi) sont vérifiés par le gardien, pas par le téléphone. Les codes secrets ne sont jamais enregistrés en clair. |
 | **Jamais de perte** | Rien ne se supprime (on archive, on annule). Chaque modification est notée au **journal** (qui, quand, avant/après). Une **copie complète** du classeur est faite chaque nuit dans le Drive (dossier « Tour de famille - sauvegardes », 60 jours + une copie par mois gardée pour toujours). Export Excel à tout moment depuis l'onglet Famille. |
 
 ## Mise en place (une seule fois, environ 15 minutes, sur un ordinateur)
@@ -118,17 +118,19 @@ Elle s'installe sur le téléphone comme une application (PWA), fonctionne même
 
 ### 4. Partager
 
-Envoie sur le groupe WhatsApp le lien suivi du code de la famille :
+Envoie sur le groupe WhatsApp **le lien de l'application, sans le code** :
 
 ```
-https://smiley100.github.io/Tour2famille/?famille=KM7P-R2XA
+https://smiley100.github.io/Tour2famille/
 ```
+
+Donne **le code de la famille à part** : de vive voix, ou en message à chaque personne. Chacune le tape une seule fois sur son téléphone. Ne mets jamais le code dans un lien.
 
 - La **première personne** qui touche « 👑 Je fais partie du bureau » (onglet Famille) devient **administratrice** : fais-le toi-même en premier.
 - Les autres responsables font pareil, choisissent leur poste, puis l'administratrice valide (onglet Famille).
 - Pour l'installer comme une appli : dans Chrome, menu ⋮ > *Ajouter à l'écran d'accueil*.
 
-**Si le lien circule trop** : menu **🌺 Tour de famille > Changer le code de la famille** dans le classeur, puis repartage le nouveau lien. Les anciens liens ne marchent plus.
+**Si le code circule trop** : menu **🌺 Tour de famille > Changer le code de la famille** dans le classeur, puis donne le nouveau code à chacune. Les téléphones devront taper le nouveau code.
 
 ## Le classeur
 

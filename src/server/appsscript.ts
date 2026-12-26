@@ -300,6 +300,7 @@ function ecrireLisezMoi() {
     ['🌺 Tour de famille'],
     [''],
     ['Code de la famille', code],
+    ['Partage le lien de l’application SANS le code. Donne le code à part (de vive voix, ou en message à chaque personne) : chacune le tape une seule fois. S’il circule trop : menu 🌺 Tour de famille > Changer le code.'],
     [''],
     ['Ce classeur est la base de données de l’application. Ne le partagez avec personne.'],
     ['Ne modifiez pas les feuilles à la main : passez par l’application (tout est noté dans la feuille « journal »).'],
@@ -332,7 +333,7 @@ export function afficherCode() {
   alerte('Code de la famille : ' + (props().getProperty('CODE_FAMILLE') || '(lancez d’abord « Installer »)'));
 }
 
-/** Change le code de la famille (si le lien a circulé trop loin). Il faudra repartager le nouveau lien. */
+/** Change le code de la famille (s'il a circulé trop loin). Chaque téléphone devra taper le nouveau code. */
 export function nouveauCode() {
   props().setProperty('CODE_FAMILLE', genererCode());
   ecrireLisezMoi();

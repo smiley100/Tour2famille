@@ -930,7 +930,8 @@ var TDF = (() => {
       const r = req;
       if (r.action === "ping") return { ok: true, app: "tour-de-famille" };
       const attendu = normaliserCode(st.propriete("CODE_FAMILLE"));
-      if (!attendu || !egal(normaliserCode(r.code), attendu)) return err("code", "Le code de la famille est incorrect.");
+      const bon = typeof r.empreinte === "string" ? egal(r.empreinte.toLowerCase(), st.sha256("tour-de-famille:" + attendu)) : egal(normaliserCode(r.code), attendu);
+      if (!attendu || !bon) return err("code", "Le code de la famille est incorrect.");
       switch (r.action) {
         case "version":
           return { ok: true, version: st.version() };
@@ -1566,6 +1567,7 @@ Code de la famille : ${p.getProperty("CODE_FAMILLE")}
       ["🌺 Tour de famille"],
       [""],
       ["Code de la famille", code],
+      ["Partage le lien de l’application SANS le code. Donne le code à part (de vive voix, ou en message à chaque personne) : chacune le tape une seule fois. S’il circule trop : menu 🌺 Tour de famille > Changer le code."],
       [""],
       ["Ce classeur est la base de données de l’application. Ne le partagez avec personne."],
       ["Ne modifiez pas les feuilles à la main : passez par l’application (tout est noté dans la feuille « journal »)."],

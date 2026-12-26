@@ -1,4 +1,5 @@
 import { expect, test, type Browser } from '@playwright/test';
+import { CODE_E2E } from '../playwright.config';
 import { classeur, ouvrirLienFamille, panneau, surveiller } from './outils';
 
 /**
@@ -19,6 +20,49 @@ async function telephone(browser: Browser) {
 }
 
 let tel1: Awaited<ReturnType<typeof telephone>>;
+
+test('le code de la famille n’est jamais dans le lien, ni envoyé ni gardé tel quel', async ({ browser }) => {
+  const { page } = await telephone(browser);
+  const envois: string[] = [];
+  page.on('request', (r) => r.method() === 'POST' && envois.push(r.postData() ?? ''));
+  await page.addInitScript(() => localStorage.setItem('tdf-ouverture', 'non'));
+  // un ancien lien avec le code : il est effacé de la barre d'adresse et ne fait pas entrer
+  await page.goto('./?famille=' + CODE_E2E);
+  await expect(page.getByLabel('Code de la famille')).toBeVisible();
+  expect(page.url()).not.toContain('famille=');
+  // un mauvais code est refusé
+  await page.getByLabel('Code de la famille').fill('ABCD-EFGH');
+  await page.getByRole('button', { name: 'Entrer' }).click();
+  await expect(page.getByText('Ce code ne correspond pas')).toBeVisible();
+  // le bon code fait entrer
+  await page.getByLabel('Code de la famille').fill(CODE_E2E.toLowerCase());
+  await page.getByRole('button', { name: 'Entrer' }).click();
+  await expect(page.getByLabel('Code de la famille')).toHaveCount(0);
+  await expect.poll(() => envois.length).toBeGreaterThan(1);
+  const brut = CODE_E2E.replace('-', '');
+  const garde = await page.evaluate(() => JSON.stringify(localStorage));
+  for (const t of [...envois, garde, page.url()]) {
+    expect(t.toUpperCase()).not.toContain(CODE_E2E);
+    expect(t.toUpperCase()).not.toContain(brut);
+  }
+  expect(envois.every((e) => /"empreinte":"[0-9a-f]{64}"/.test(e))).toBe(true);
+  await page.context().close();
+});
+
+test('un téléphone de l’ancienne version (code gardé tel quel) passe à l’empreinte sans rien retaper', async ({ browser }) => {
+  const { page } = await telephone(browser);
+  await page.addInitScript((c) => {
+    localStorage.setItem('tdf-ouverture', 'non');
+    if (!sessionStorage.getItem('deja')) localStorage.setItem('tdf-code-famille', c);
+    sessionStorage.setItem('deja', '1');
+  }, CODE_E2E);
+  await page.goto('./');
+  await expect(page.getByRole('button', { name: 'Je regarde seulement' })).toBeVisible();
+  const garde = await page.evaluate(() => ({ ancien: localStorage.getItem('tdf-code-famille'), cle: localStorage.getItem('tdf-cle-famille') }));
+  expect(garde.ancien).toBeNull();
+  expect(garde.cle).toMatch(/^[0-9a-f]{64}$/);
+  await page.context().close();
+});
 
 test('la première personne inscrite devient administratrice et ajoute la famille', async ({ browser }) => {
   tel1 = await telephone(browser);
@@ -121,7 +165,7 @@ test('une modification faite hors ligne puis refusée par le serveur reste affic
   // pendant que ce téléphone est sans réseau, quelqu'un d'autre ajoute « Mariama Ba » depuis un autre téléphone
   await page.context().setOffline(true);
   const api = 'http://localhost:8788/';
-  const post = (body: object) => fetch(api, { method: 'POST', body: JSON.stringify({ code: 'E2E-2027', ...body }) }).then((r) => r.json());
+  const post = (body: object) => fetch(api, { method: 'POST', body: JSON.stringify({ code: CODE_E2E, ...body }) }).then((r) => r.json());
   const { jeton } = await post({ action: 'connexion', telephone: '771000001', pin: '2580' });
   expect((await post({ action: 'ecrire', jeton, ops: [{ kind: 'insert', table: 'membres', row: { id: 'autre-tel', nom: 'Mariama Ba', date_entree: '2027-01-01' } }] })).resultats).toEqual([null]);
   // ce téléphone, sans le savoir, ajoute aussi « Mariama Ba »

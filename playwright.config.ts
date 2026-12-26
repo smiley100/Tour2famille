@@ -4,7 +4,7 @@ import { defineConfig, devices } from '@playwright/test';
  * Parcours dans un vrai navigateur (téléphone), contre le gardien local (mêmes règles que le script Google).
  * npm run e2e
  */
-export const CODE_E2E = 'E2E-2027';
+export const CODE_E2E = 'TEST-2027';
 export const DONNEES_E2E = 'dev-dist/e2e.json';
 
 export default defineConfig({
