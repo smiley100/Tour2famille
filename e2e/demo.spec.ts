@@ -100,34 +100,72 @@ const prochainTour = (page: Page) =>
     return d.tours.find((t: { statut: string }) => t.statut === 'a_venir').id as string;
   });
 
-test('démo · réciprocité : Sokhna ne cotise que pour Astou, car Bineta n’avait pas cotisé pour elle', async ({ page }) => {
+test('démo · dettes : Sokhna ne cotise que pour Oumou (compensation), Awa non plus (Oumou est arrivée après son tour)', async ({ page }) => {
   const garde = surveiller(page);
   await demo(page, 'c-tresorerie');
   await page.goto(`./#/seance/${await prochainTour(page)}`);
+  // Bineta doit encore à Sokhna sa part du tour n°4 : les deux s'annulent
   const sokhna = page.locator('.seance-ligne').filter({ hasText: 'Sokhna' });
-  await expect(sokhna).toContainText(/Ne cotise pas pour Bineta \(tour n°4\)/);
-  // le paiement rapide encaisse la moitié (la part d'Astou)
+  await expect(sokhna).toContainText(/Ne cotise pas pour Bineta : Bineta lui doit encore sa part du tour n°4/);
+  // le paiement rapide encaisse la moitié (la part d'Oumou)
   await expect(sokhna.getByRole('button', { name: /a cotisé en espèces/ })).toContainText('1 250');
   await sokhna.getByRole('button', { name: /a cotisé en espèces/ }).click();
   await sokhna.getByRole('button', { name: /A cotisé ✓/ }).click();
-  await expect(page.locator('.panneau')).toContainText(/Au tour n°4, Bineta .* n'a pas cotisé pour Sokhna/);
+  await expect(page.locator('.panneau')).toContainText(/Sokhna ne cotise pas pour Bineta/);
   await page.locator('.panneau .fermer').click();
+  // Awa a reçu au tour n°1, avant l'arrivée d'Oumou : elle ne cotise pas pour Oumou
+  const awa = page.locator('.seance-ligne').filter({ hasText: 'Awa' });
+  await expect(awa).toContainText(/Ne cotise pas pour Oumou : Awa avait déjà reçu \(tour n°1\) avant l'arrivée d'Oumou/);
+  await expect(awa.getByRole('button', { name: /a cotisé en espèces/ })).toContainText('1 250');
   // une autre ne cotise que pour une hôte : choix « Seulement … » puis mobile money
-  const ligne = page.locator('.seance-ligne').filter({ has: page.getByRole('button', { name: /Autre choix/ }) }).first();
+  const ligne = page.locator('.seance-ligne').filter({ has: page.getByRole('button', { name: /Autre choix/ }), hasNotText: 'Ne cotise pas' }).first();
   const nom = (await ligne.locator('.nom').innerText()).trim();
   await ligne.getByRole('button', { name: /Autre choix/ }).click();
-  await page.locator('.panneau').getByRole('button', { name: /Seulement Astou/ }).click();
-  await expect(page.locator('.panneau')).toContainText(/ne recevra pas sa part en retour/);
+  await page.locator('.panneau').getByRole('button', { name: /Seulement Oumou/ }).click();
+  // sans raison, ce n'est pas admis : c'est une dette envers Bineta
+  await expect(page.locator('.panneau')).toContainText(/Ne pas cotiser pour Bineta sans raison n'est pas admis : .* lui devra 1\s250/);
   await page.locator('.panneau').getByRole('button', { name: /Mobile money/ }).click();
   await page.locator('.panneau').getByRole('button', { name: /Enregistrer 1 250/ }).click();
-  await expect(page.locator('.seance-ligne').filter({ hasText: nom })).toContainText('Seulement pour Astou');
+  const sienne = page.locator('.seance-ligne').filter({ hasText: nom });
+  await expect(sienne).toContainText('Seulement pour Oumou');
+  await expect(sienne).toContainText(/Doit encore 1\s250\sFCFA à Bineta/);
   // le comptage sépare les espèces et le mobile money, et dit combien remettre à chaque hôte
   await page.getByRole('button', { name: /Compter l'argent/ }).click();
   const p = page.locator('.panneau');
   await expect(p).toContainText('💵 Espèces attendues');
   await expect(p).toContainText('📱 Mobile money attendu');
   await expect(p).toContainText('À remettre aux hôtes');
-  await expect(p).toContainText(/Sokhna \S+ ne cotise pas pour Bineta/);
+  await expect(p).toContainText(/Sokhna ne cotise pas pour Bineta/);
+  await expect(p).toContainText(/Awa ne cotise pas pour Oumou/);
+  await garde.verifier();
+});
+
+test('démo · Bineta règle sa dette : Sokhna cotise de nouveau pour elle', async ({ page }) => {
+  const garde = surveiller(page);
+  await demo(page, 'c-tresorerie');
+  await page.getByRole('link', { name: /Caisse/ }).or(page.getByRole('button', { name: /Caisse/ })).first().click();
+  await page.getByText('Bineta Ndour').first().click();
+  const fiche = page.locator('.panneau');
+  await expect(fiche).toContainText('Part de Sokhna (tour n°4)');
+  await expect(fiche).toContainText(/il manque 1\s250\sFCFA pour Sokhna/);
+  await fiche.getByRole('button', { name: /📱 Payée/ }).click();
+  await expect(fiche).toContainText('Toutes les cotisations sont versées');
+  // à la séance d'aujourd'hui : plus de compensation, Sokhna doit les deux parts
+  await page.goto(`./#/seance/${await prochainTour(page)}`);
+  const sokhna = page.locator('.seance-ligne').filter({ hasText: 'Sokhna' });
+  await expect(sokhna).not.toContainText('Ne cotise pas pour Bineta');
+  await expect(sokhna.getByRole('button', { name: /a cotisé en espèces/ })).toContainText('2 500');
+  // le tour n°4 garde son versement du jour J ; le complément est dans la caisse d'aujourd'hui
+  // (l'envoi à la « base » de démo se fait juste après, comme avec le vrai serveur)
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const d = JSON.parse(localStorage.getItem('tdf-demo-db-v1')!);
+        const c = d.cotisations.find((x: { tour_id: string; membre_id: string }) => x.tour_id === 't4' && x.membre_id === 'm10');
+        return [c.montant, c.pour_hote, c.complement, c.complement_pour, c.moyen, c.moyen_complement];
+      }),
+    )
+    .toEqual([2500, null, 1250, 'm8', 'mobile_money', 'mobile_money']);
   await garde.verifier();
 });
 

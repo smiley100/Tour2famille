@@ -99,12 +99,15 @@ function scenario(graine: number, pas: number) {
           : { kind: 'update', table, key: { id: t() }, patch: pick([{ statut: statutTour() }, { date: date() }, { hote_1: m(), hote_2: m() }, { compte_rendu: 'ok' }, { programme_ambiance: 'sabar' }]) };
       case 'presences':
         return { kind: 'upsert', table, row: { tour_id: t(), membre_id: m(), statut: pick(['presente', 'absente', null, 'peut-etre']), heure_arrivee: heure() } };
-      case 'cotisations':
+      case 'cotisations': {
+        // parfois : une dette réglée plus tard (complément), valide ou pas
+        const complement = r() < 0.25 ? { complement: pick([1250, 2500, -5]), complement_pour: m(), date_complement: '2027-02-01T10:00:00.000Z', moyen_complement: pick(['especes', 'mobile_money', 'cheque']) } : {};
         return {
           kind: 'upsert',
           table,
-          row: { tour_id: t(), membre_id: m(), montant: pick([2500, 1250, montant()]), payee: r() < 0.7, pour_hote: pick([null, null, m()]), moyen: pick(['especes', 'mobile_money', null, 'cheque']), date_paiement: '2027-01-10T14:00:00.000Z' },
+          row: { tour_id: t(), membre_id: m(), montant: pick([2500, 1250, montant()]), payee: r() < 0.7, pour_hote: pick([null, null, m()]), moyen: pick(['especes', 'mobile_money', null, 'cheque']), date_paiement: '2027-01-10T14:00:00.000Z', ...complement },
         };
+      }
       case 'amendes':
         return r() < 0.4
           ? { kind: 'insert', table, row: { id: `a${Math.floor(r() * 1e6)}`, membre_id: m(), tour_id: pick([...ids('tours'), null]), type: pick(['retard', 'absences', 'autre']), montant: montant(), motif: 'x' } }

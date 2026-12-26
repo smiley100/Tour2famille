@@ -111,6 +111,12 @@ export interface Cotisation {
   /** null : pour les deux hôtes ; sinon, l'unique hôte pour qui elle a cotisé. */
   pour_hote: string | null;
   moyen: Moyen | null;
+  /** Dette réglée plus tard : la part ajoutée, quand et comment (le versement du jour J reste intact). */
+  complement: number | null;
+  /** L'hôte pour qui le complément a été versé. */
+  complement_pour: string | null;
+  date_complement: string | null;
+  moyen_complement: Moyen | null;
 }
 
 export type TypeAmende = 'retard' | 'absences' | 'autre';

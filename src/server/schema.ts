@@ -15,7 +15,9 @@ export const SCHEMA: Record<TableName, [string, TypeCol][]> = {
     ['programme_ambiance', 's'], ['compte_rendu', 's'], ['montant_cotisation_applique', 'n'], ['motif_annulation', 's'], ['created_at', 's'],
   ],
   presences: [['tour_id', 's'], ['membre_id', 's'], ['statut', 's'], ['heure_arrivee', 's'], ['updated_at', 's']],
-  cotisations: [['tour_id', 's'], ['membre_id', 's'], ['montant', 'n'], ['payee', 'b'], ['date_paiement', 's'], ['saisie_par', 's'], ['pour_hote', 's'], ['moyen', 's']],
+  cotisations: [['tour_id', 's'], ['membre_id', 's'], ['montant', 'n'], ['payee', 'b'], ['date_paiement', 's'], ['saisie_par', 's'], ['pour_hote', 's'], ['moyen', 's'],
+    ['complement', 'n'], ['complement_pour', 's'], ['date_complement', 's'], ['moyen_complement', 's'],
+  ],
   amendes: [
     ['id', 's'], ['membre_id', 's'], ['tour_id', 's'], ['type', 's'], ['montant', 'n'], ['motif', 's'], ['payee', 'b'], ['date_paiement', 's'],
     ['annulee', 'b'], ['motif_annulation', 's'], ['saisie_par', 's'], ['created_at', 's'], ['moyen', 's'],
@@ -41,6 +43,7 @@ export const CODES_COLS = ['compte_id', 'telephone', 'sel', 'hash', 'created_at'
 const ENUMS: Record<string, (string | null)[]> = {
   'presences.statut': ['presente', 'absente', null],
   'cotisations.moyen': ['especes', 'mobile_money', null],
+  'cotisations.moyen_complement': ['especes', 'mobile_money', null],
   'amendes.moyen': ['especes', 'mobile_money', null],
   'tours.statut': ['a_venir', 'en_cours', 'termine', 'annule'],
   'amendes.type': ['retard', 'absences', 'autre'],

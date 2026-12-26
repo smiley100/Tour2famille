@@ -7,7 +7,7 @@ import { mutate } from '../data/store';
 import { toast } from '../data/toast';
 import { aller } from '../lib/nav';
 import { aujourdhui, dateTitre, fcfa, heure, heureMaintenant, prenom } from '../lib/format';
-import { aCotise, amendeRetard, analyseAbsences, attenduDe, caisseOuverte, cagnotte, dispenses, estHote, participants, partsTexte, permissionAcceptee, presenceDe, reciprocites, nomMembre } from '../lib/rules';
+import { aCotise, amendeRetard, analyseAbsences, attenduDe, caisseOuverte, cagnotte, dispenses, estHote, participants, partsTexte, permissionAcceptee, presenceDe, nomMembre, texteDispense } from '../lib/rules';
 import { MOYEN_LABEL, type Membre, type Moyen, type Tour } from '../lib/types';
 
 type Filtre = 'toutes' | 'attente' | 'cotisation';
@@ -172,10 +172,13 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
   const sec = droits.secretariat && !lecture;
   const tres = droits.tresorerie && !lecture;
   const appuiLong = useAppuiLong(() => sec && p?.statut && !hote && onCorriger());
-  const reci = reciprocites(data, t);
-  const disp = dispenses(data, t, m.id, reci);
-  const du = attenduDe(data, t, m.id, reci);
   const cot = data.cotisations.find((c) => c.tour_id === t.id && c.membre_id === m.id && c.payee);
+  const disp = dispenses(data, t, m.id);
+  const du = attenduDe(data, t, m.id);
+  // elle n'a cotisé que pour une hôte, sans raison : elle doit encore la part de l'autre
+  const cag = cot ? cagnotte(data, t) : null;
+  const manque = cag ? cag.partsManquantes.filter((x) => x.membre_id === m.id) : [];
+  const demiPart = cag?.montant == null ? null : cag.montant / 2;
   const [detail, setDetail] = useState(false);
 
   const marquer = (statut: 'presente' | 'absente') => {
@@ -192,7 +195,7 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
 
   // Paiement rapide : ce qu'elle doit (les deux hôtes, ou seulement celle dont elle n'est pas dispensée)
   const cotiser = (moyen: Moyen) => {
-    const pourHote = disp.length === 1 ? (disp[0].de === t.hote_1 ? t.hote_2 : t.hote_1) : null;
+    const pourHote = disp.length === 1 ? (disp[0].hote === t.hote_1 ? t.hote_2 : t.hote_1) : null;
     if (mutate({ kind: 'upsert', table: 'cotisations', row: { tour_id: t.id, membre_id: m.id, montant: du, payee: true, pour_hote: pourHote, moyen, date_paiement: new Date().toISOString() } }))
       navigator.vibrate?.(15);
   };
@@ -211,11 +214,16 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
           <div className="nom gras ellipsis">{m.nom}</div>
           <div className={`petit gras ${deuxieme ? 'montant-rouge' : amende ? 'montant-corail' : p?.statut === 'presente' ? 'montant-vert' : 'texte-doux'}`}>{statut}</div>
           {disp.map((d) => (
-            <div className="petit texte-doux" key={d.de}>
-              ↔️ Ne cotise pas pour {prenom(nomMembre(data, d.de))} (tour n°{d.tour.numero})
+            <div className="petit texte-doux" key={d.hote}>
+              {texteDispense(data, d)}
             </div>
           ))}
           {cot?.pour_hote && <div className="petit texte-doux">Seulement pour {prenom(nomMembre(data, cot.pour_hote))}</div>}
+          {manque.map((x) => (
+            <div className="petit gras montant-corail" key={x.hote}>
+              ⚠️ Doit encore {fcfa(demiPart)} à {prenom(nomMembre(data, x.hote))}
+            </div>
+          ))}
         </div>
         {amende > 0 && <span className="pastille p-corail">{fcfa(amende)}</span>}
         {sec && p?.statut && !hote && (
@@ -283,12 +291,11 @@ function LigneSeance({ t, m, risque, lecture, onCorriger }: { t: Tour; m: Membre
 /** La cotisation en détail : pour qui (les deux hôtes ou une seule), comment (espèces ou mobile money), ou la retirer. */
 function DetailCotisation({ t, m, ouvert, onFermer }: { t: Tour; m: Membre; ouvert: boolean; onFermer: () => void }) {
   const { data } = useApp();
-  const reci = reciprocites(data, t);
-  const disp = dispenses(data, t, m.id, reci);
+  const disp = dispenses(data, t, m.id);
   const cot = data.cotisations.find((c) => c.tour_id === t.id && c.membre_id === m.id && c.payee);
   const montant = cagnotte(data, t).montant;
   const hotes = [t.hote_1, t.hote_2].filter((h): h is string => !!h);
-  const defaut = cot ? cot.pour_hote ?? 'deux' : disp.length === 1 ? (hotes.find((h) => h !== disp[0].de) ?? 'deux') : 'deux';
+  const defaut = cot ? cot.pour_hote ?? 'deux' : disp.length === 1 ? (hotes.find((h) => h !== disp[0].hote) ?? 'deux') : 'deux';
   const [pour, setPour] = useState<string>(defaut);
   const [moyen, setMoyen] = useState<Moyen>(cot?.moyen ?? 'especes');
   const [vu, setVu] = useState(false);
@@ -313,9 +320,8 @@ function DetailCotisation({ t, m, ouvert, onFermer }: { t: Tour; m: Membre; ouve
   return (
     <Panneau ouvert={ouvert} onFermer={onFermer} titre={`💰 Cotisation de ${m.nom}`}>
       {disp.map((d) => (
-        <p className="bloc-vide petit" key={d.de}>
-          ↔️ Au tour n°{d.tour.numero}, {nomMembre(data, d.de)} n'a pas cotisé pour {prenom(m.nom)}. Cette fois, {prenom(m.nom)} ne cotise pas pour elle : c'est la
-          réciprocité (une seule fois).
+        <p className="bloc-vide petit" key={d.hote}>
+          {texteDispense(data, d, true)}.
         </p>
       ))}
       <div className="champ">
@@ -330,10 +336,10 @@ function DetailCotisation({ t, m, ouvert, onFermer }: { t: Tour; m: Membre; ouve
             </button>
           ))}
         </div>
-        {pour !== 'deux' && !disp.some((d) => d.de !== pour) && (
-          <span className="aide">
-            Au prochain tour de {prenom(nomMembre(data, hotes.find((h) => h !== pour) ?? ''))}, {prenom(m.nom)} ne recevra pas sa part en retour : c'est la règle de
-            réciprocité.
+        {pour !== 'deux' && !disp.some((d) => d.hote !== pour) && (
+          <span className="aide montant-corail">
+            ⚠️ Ne pas cotiser pour {prenom(nomMembre(data, hotes.find((h) => h !== pour) ?? ''))} sans raison n'est pas admis : {prenom(m.nom)} lui devra {fcfa(part)}. Si
+            elle ne la règle pas avant son propre tour, {prenom(nomMembre(data, hotes.find((h) => h !== pour) ?? ''))} ne cotisera pas pour elle.
           </span>
         )}
       </div>

@@ -34,6 +34,8 @@ export function problemes(d: Data): Probleme[] {
     if (m.active && noms.has(n)) p(`membre-double:${n}`, `Il y a déjà une membre qui s'appelle ${m.nom} : ajoute un nom de famille ou un surnom pour les distinguer.`);
     if (m.active) noms.set(n, m.id);
     if (m.active && m.date_sortie) p(`membre-sortie:${m.id}`, `${m.nom} est active mais a une date de sortie.`);
+    if (!DATE.test(m.date_entree ?? '')) p(`membre-entree:${m.id}`, `La date d'arrivée de ${m.nom} est invalide.`);
+    else if (m.date_sortie && m.date_sortie < m.date_entree) p(`membre-entree:${m.id}`, `${m.nom} ne peut pas partir avant d'être arrivée.`);
   }
 
   // --- Comptes du bureau
@@ -192,6 +194,12 @@ export function transitionsInterdites(avant: Data, apres: Data, aujourdhui?: str
       res.push({ cle: `cot-montant:${t.id}`, message: `La cotisation du tour n°${t.numero} est de ${m} FCFA (${m! / nb} pour chaque hôte) : ${x.montant} ne correspond pas.` });
     if (x.moyen && x.moyen !== 'especes' && x.moyen !== 'mobile_money') res.push({ cle: `cot-moyen:${t.id}`, message: 'Moyen de paiement inconnu.' });
     if (estHote(t, x.membre_id)) res.push({ cle: `cot-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne cotise pas, elle reçoit.` });
+    // une dette réglée plus tard (complément) : la part d'une hôte, qui complète la cotisation
+    if (x.complement !== null && x.complement !== undefined) {
+      const ok = !!x.complement_pour && estHote(t, x.complement_pour) && !!x.date_complement && !x.pour_hote && (m === null || x.complement === m / nb);
+      if (!ok) res.push({ cle: `cot-complement:${t.id}`, message: `Le complément de cotisation du tour n°${t.numero} doit être la part d'une hôte (${m === null ? '' : m / nb + ' FCFA'}), qui complète la cotisation.` });
+      if (x.moyen_complement && x.moyen_complement !== 'especes' && x.moyen_complement !== 'mobile_money') res.push({ cle: `cot-moyen:${t.id}`, message: 'Moyen de paiement inconnu.' });
+    }
   }
 
   const comptesAvant = new Map(avant.comptes.map((c) => [c.id, c]));

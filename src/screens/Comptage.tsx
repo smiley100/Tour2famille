@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
-import { useApp } from '../data/hooks';
+import { binome, useApp } from '../data/hooks';
 import { mutate } from '../data/store';
 import { fcfa, uuid } from '../lib/format';
-import { attenduDe, attenduSeance, cagnotte, ecartComptage, nomCompte, nomMembre, totauxComptage } from '../lib/rules';
+import { attenduDe, attenduSeance, cagnotte, ecartComptage, nomCompte, nomMembre, texteDispense, totauxComptage } from '../lib/rules';
 import type { Moyen, Tour } from '../lib/types';
 
 const nombre = (v: string) => (v.trim() === '' ? null : Number(v.replace(/\s/g, '')));
@@ -102,6 +102,7 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
         <div className="texte-doux petit">
           Cotisations {fcfa(att.cotisationsEspeces)}
           {att.amendesEspeces > 0 && ` + amendes ${fcfa(att.amendesEspeces)}`}
+          {att.rattrapagesEspeces > 0 && ` + dettes d'anciens tours ${fcfa(att.rattrapagesEspeces)}`}
         </div>
         <Champ label="Billets et pièces comptés (FCFA)">
           <input className="input input-gros" inputMode="numeric" value={esp} onChange={saisie(setEsp)} placeholder="Ex. 25 000" />
@@ -140,12 +141,26 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
           </div>
         ))}
         <div className="texte-doux petit">Les amendes restent dans la caisse de la famille.</div>
+        {att.rattrapages.length > 0 && (
+          <div className="petit" style={{ marginTop: 6 }}>
+            <b>Dettes d'anciens tours réglées aujourd'hui</b> (à remettre aux hôtes de ces tours) :
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              {att.rattrapages.map((x) => {
+                const t = data.tours.find((y) => y.id === x.tour_id)!;
+                return (
+                  <li key={x.tour_id + x.membre_id}>
+                    {nomMembre(data, x.membre_id)} · tour n°{t.numero} ·{' '}
+                    {x.versementsDuJour.map((v) => `${fcfa(v.montant)} ${icone(v.moyen)}`).join(' + ')} → {x.pour_hote ? nomMembre(data, x.pour_hote) : binome(data, t)}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         {cag.dispenses.length > 0 && (
           <ul className="petit texte-doux" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
             {cag.dispenses.map((d) => (
-              <li key={d.pour + d.de}>
-                ↔️ {nomMembre(data, d.pour)} ne cotise pas pour {nomMembre(data, d.de)} : au tour n°{d.tour.numero}, {nomMembre(data, d.de)} n'avait pas cotisé pour elle.
-              </li>
+              <li key={d.membre + d.hote}>{texteDispense(data, d, true)}</li>
             ))}
           </ul>
         )}

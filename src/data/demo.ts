@@ -14,7 +14,7 @@ const PHOTOS_KEY = 'tdf-demo-photos';
 const NOMS = [
   'Awa Diop', 'Fatou Sarr', 'Mariama Ba', 'Khady Fall', 'Ndeye Gueye', 'Aminata Sow', 'Coumba Diallo',
   'Sokhna Mbaye', 'Astou Faye', 'Bineta Ndour', 'Rama Seck', 'Dior Cissé', 'Yacine Thiam', 'Nafi Kane',
-  'Seynabou Diouf', 'Adja Niang', 'Maïmouna Touré', 'Penda Sy', 'Rokhaya Camara', 'Tata Oumou Wade',
+  'Seynabou Diouf', 'Adja Niang', 'Maïmouna Touré', 'Penda Sy', 'Rokhaya Camara', 'Oumou Wade',
 ];
 
 export interface Persona {
@@ -95,9 +95,11 @@ export function seed(): Data {
     [id('Mariama'), id('Khady')],
     [id('Ndeye'), id('Aminata')],
     [id('Coumba'), id('Sokhna')],
-    [id('Astou'), id('Bineta')],
+    [id('Oumou'), id('Bineta')],
   ];
-  const lieux = ['Chez Awa, Sicap Liberté', 'Chez Mariama, Mermoz', 'Chez Ndeye, Ouakam', 'Chez Coumba, Point E', 'Chez Astou, Grand Yoff'];
+  // Oumou est arrivée entre le tour n°2 et le tour n°3 : à son tour, celles qui avaient déjà reçu avant ne cotisent pas pour elle
+  membres[membres.findIndex((m) => m.id === id('Oumou'))].date_entree = ajouterJours(dates[1], 7);
+  const lieux = ['Chez Awa, Sicap Liberté', 'Chez Mariama, Mermoz', 'Chez Ndeye, Ouakam', 'Chez Coumba, Point E', 'Chez Oumou, Grand Yoff'];
   const tours: Tour[] = [...dates, prochain].map((date, i) => ({
     id: `t${i + 1}`,
     numero: i + 1,
@@ -157,12 +159,12 @@ export function seed(): Data {
   tours.slice(0, 4).forEach((t, i) => {
     data = commencerSeance(data, t.id, ctx);
     for (const m of membres) {
-      if (m.id === t.hote_1 || m.id === t.hote_2) continue;
+      if (m.id === t.hote_1 || m.id === t.hote_2 || m.date_entree > t.date) continue;
       const abs = absentes[i]?.includes(m.id);
       const h = retards[i]?.[m.id] || `12:${String(40 + ((m.id.length * 7 + i * 3) % 20)).padStart(2, '0')}`;
       data = applyOp(data, { kind: 'upsert', table: 'presences', row: { tour_id: t.id, membre_id: m.id, statut: abs ? 'absente' : 'presente', heure_arrivee: abs ? null : h } }, ctx);
       if (!nonCotise[i]?.includes(m.id)) {
-        // Au tour n°4, Bineta ne cotise que pour Coumba : au tour de Bineta, Sokhna ne cotisera pas pour elle (réciprocité)
+        // Au tour n°4, Bineta ne cotise que pour Coumba : elle doit sa part à Sokhna. Si elle ne la règle pas, au tour de Bineta, Sokhna ne cotisera pas pour elle (compensation)
         const seulement = i === 3 && m.id === id('Bineta') ? id('Coumba') : null;
         const moyen = membres.indexOf(m) % 3 === 0 ? 'mobile_money' : 'especes';
         data = applyOp(

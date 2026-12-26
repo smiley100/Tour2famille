@@ -427,18 +427,26 @@ export function CotisationsNonVersees({ dues, membreId }: { dues: CotisationDue[
     <div className="liste">
       {[...parTour.values()].map((items) => {
         const t = items[0].tour;
-        const montant = items[0].montant;
+        const total = items.some((d) => d.montant === null) ? null : items.reduce((s, d) => s + (d.montant ?? 0), 0);
         return (
           <div key={t.id} className="liste">
             <div className="gras" style={{ color: 'var(--corail-fonce)' }}>
-              Tour n°{t.numero} · {dateAbregee(t.date)} · il manque {montant === null ? `${items.length} cotisation${items.length > 1 ? 's' : ''} (montant à fixer)` : fcfa(montant * items.length)} pour {binome(data, t)}
+              Tour n°{t.numero} · {dateAbregee(t.date)} · il manque {total === null ? `${items.length} cotisation${items.length > 1 ? 's' : ''} (montant à fixer)` : fcfa(total)} pour{' '}
+              {(() => {
+                const hotes = new Set(items.flatMap((d) => d.hotes));
+                return hotes.size === [t.hote_1, t.hote_2].filter(Boolean).length ? binome(data, t) : [...hotes].map((h) => nomMembre(data, h).split(' ')[0]).join(' & ');
+              })()}
             </div>
             <ListeCourte limite={4} quoi="personnes">{items.map((d) => (
               <div className="ligne" key={d.membre_id}>
                 <Avatar membre={data.membres.find((m) => m.id === d.membre_id)} taille={38} />
                 <div className="corps">
                   <div className="nom">{nomMembre(data, d.membre_id)}</div>
-                  <div className="detail">Cotisation du tour n°{t.numero}</div>
+                  <div className="detail">
+                    {d.hotes.length === [t.hote_1, t.hote_2].filter(Boolean).length
+                      ? `Cotisation du tour n°${t.numero}`
+                      : `Part de ${d.hotes.map((h) => nomMembre(data, h).split(' ')[0]).join(' et ')} (tour n°${t.numero})`}
+                  </div>
                 </div>
                 <div className="droite">
                   <span className="montant-corail">{fcfa(d.montant)}</span>

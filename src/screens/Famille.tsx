@@ -14,9 +14,9 @@ import { BureauSheet, QuiEsTuSheet } from './Bienvenue';
 import { ReglagesSheet } from './Caisse';
 import { ecrireReglageOuverture, lireReglageOuverture, type ReglageOuverture } from '../components/Ouverture';
 import { toast } from '../data/toast';
-import { aujourdhui, couleurAleatoire, dateHeure, telLien, uuid } from '../lib/format';
+import { aujourdhui, couleurAleatoire, dateCourte, dateHeure, telLien, uuid } from '../lib/format';
 import { classeur, telecharger, xlsx } from '../lib/export';
-import { trierMembres } from '../lib/rules';
+import { toursActifs, trierMembres } from '../lib/rules';
 import { POSTES, POSTE_LABEL, RANGS, posteComplet, rangLabel, type Compte, type JournalEntry, type Membre, type Poste, type Rang } from '../lib/types';
 
 export function Famille() {
@@ -717,22 +717,28 @@ function Validations() {
 }
 
 function MembreSheet({ ouvert, onFermer, membre }: { ouvert: boolean; onFermer: () => void; membre?: Membre | null }) {
+  const { data } = useApp();
   const [nom, setNom] = useState('');
   const [tel, setTel] = useState('');
+  const [entree, setEntree] = useState('');
   const [init, setInit] = useState<string | null>(null);
   const cle = ouvert ? (membre?.id ?? 'nouveau') : null;
+  // « depuis le début » : avant le premier tour
+  const premier = toursActifs(data)[0]?.date;
+  const debut = premier && premier < aujourdhui() ? premier : aujourdhui();
   if (cle !== init) {
     setInit(cle);
     setNom(membre?.nom ?? '');
     setTel(membre?.telephone ?? '');
+    setEntree(membre?.date_entree ?? debut);
   }
   const enregistrer = () => {
     const n = nom.trim().replace(/\s+/g, ' ');
-    if (!n) return;
+    if (!n || !entree) return;
     const ok = membre
-      ? mutate({ kind: 'update', table: 'membres', key: { id: membre.id }, patch: { nom: n, telephone: tel.trim() || null } }, { message: 'Enregistré 💛' })
+      ? mutate({ kind: 'update', table: 'membres', key: { id: membre.id }, patch: { nom: n, telephone: tel.trim() || null, date_entree: entree } }, { message: 'Enregistré 💛' })
       : mutate(
-          { kind: 'insert', table: 'membres', row: { id: uuid(), nom: n, telephone: tel.trim() || null, couleur: couleurAleatoire(n), active: true, date_entree: aujourdhui(), date_sortie: null, created_at: new Date().toISOString() } },
+          { kind: 'insert', table: 'membres', row: { id: uuid(), nom: n, telephone: tel.trim() || null, couleur: couleurAleatoire(n), active: true, date_entree: entree, date_sortie: null, created_at: new Date().toISOString() } },
           { message: `${n} ajoutée à la famille 🌸` },
         );
     if (ok) {
@@ -752,7 +758,20 @@ function MembreSheet({ ouvert, onFermer, membre }: { ouvert: boolean; onFermer: 
       <Champ label="Téléphone (facultatif)">
         <input className="input" type="tel" inputMode="tel" value={tel} onChange={(e) => setTel(e.target.value)} placeholder="+221 77 123 45 67" />
       </Champ>
-      <button className="btn btn-primaire btn-large" disabled={!nom.trim()} onClick={enregistrer}>
+      <Champ label="Arrivée dans le tour de famille">
+        <div className="choix">
+          <button type="button" className={`puce ${entree === debut ? 'active' : ''}`} onClick={() => setEntree(debut)}>
+            Depuis le début
+          </button>
+        </div>
+        <input className="input" type="date" value={entree} max={aujourdhui()} onChange={(e) => setEntree(e.target.value)} aria-label="Date d'arrivée" />
+        {premier && entree > premier && (
+          <span className="aide">
+            Arrivée en cours de route : celles qui ont déjà reçu avant le {dateCourte(entree)} ne cotiseront pas pour elle à son tour (elle n'a pas cotisé pour elles).
+          </span>
+        )}
+      </Champ>
+      <button className="btn btn-primaire btn-large" disabled={!nom.trim() || !entree} onClick={enregistrer}>
         {membre ? 'Enregistrer' : 'Ajouter'}
       </button>
       {membre && (

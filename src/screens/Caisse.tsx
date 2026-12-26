@@ -7,7 +7,7 @@ import { ComptageArgent } from './Comptage';
 import { mutate } from '../data/store';
 import { aller } from '../lib/nav';
 import { dateCourte, fcfa, uuid } from '../lib/format';
-import { analyseAbsences, cotisationsDues, dispenses, nomMembre, soldeMembre, trierMembres, trierTours, type CasAbsences } from '../lib/rules';
+import { analyseAbsences, cotisationsDues, rattrapage, nomMembre, soldeMembre, trierMembres, trierTours, type CasAbsences } from '../lib/rules';
 import type { Amende, Membre, Moyen } from '../lib/types';
 
 type Vue = 'membres' | 'amendes' | 'demandes';
@@ -316,17 +316,16 @@ function DetailMembre({ m, onFermer }: { m: Membre | null; onFermer: () => void 
       {droits.tresorerie && s.cotisationsDues.length > 0 && (
         <div className="liste">
           {s.cotisationsDues.map((c) => {
-            const d = dispenses(data, c.tour, m.id);
-            const pourHote = d.length === 1 ? (d[0].de === c.tour.hote_1 ? c.tour.hote_2 : c.tour.hote_1) : null;
+            // la cotisation complétée : les hôtes déjà payées + celles à qui elle doit encore sa part
             const payer = (moyen: Moyen) =>
               mutate(
-                { kind: 'upsert', table: 'cotisations', row: { tour_id: c.tour.id, membre_id: m.id, montant: c.montant, payee: true, pour_hote: pourHote, moyen, date_paiement: new Date().toISOString() } },
+                { kind: 'upsert', table: 'cotisations', row: rattrapage(data, c.tour, m.id, moyen, new Date().toISOString()) },
                 { message: `Cotisation du tour n°${c.tour.numero} enregistrée 💰 (à remettre aux hôtes)` },
               );
             return (
               <div className="rangee" key={c.tour.id}>
                 <span className="petit gras" style={{ flex: 1 }}>
-                  Tour n°{c.tour.numero} · {fcfa(c.montant)}
+                  Tour n°{c.tour.numero} · {fcfa(c.montant)} ({c.hotes.map((h) => nomMembre(data, h).split(' ')[0]).join(' et ')})
                 </span>
                 <button className="btn btn-vert btn-petit" onClick={() => payer('especes')}>
                   💵 Payée

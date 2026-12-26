@@ -213,7 +213,7 @@ var TDF = (() => {
       case "demandes":
         return { statut: "en_attente", decidee_par: null, date_decision: null, commentaire: null, tours: [], created_at: ctx.now };
       case "cotisations":
-        return { saisie_par: ctx.compteId, date_paiement: null, pour_hote: null, moyen: null };
+        return { saisie_par: ctx.compteId, date_paiement: null, pour_hote: null, moyen: null, complement: null, complement_pour: null, date_complement: null, moyen_complement: null };
       case "presences":
         return { heure_arrivee: null, updated_at: ctx.now };
       case "annonces":
@@ -445,7 +445,7 @@ var TDF = (() => {
   // src/lib/coherence.ts
   var DATE = /^\d{4}-\d{2}-\d{2}$/;
   function problemes(d) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f;
     const res = [];
     const p = (cle, message) => res.push({ cle, message });
     const membres = new Map(d.membres.map((m) => [m.id, m]));
@@ -461,6 +461,8 @@ var TDF = (() => {
       if (m.active && noms.has(n)) p(`membre-double:${n}`, `Il y a déjà une membre qui s'appelle ${m.nom} : ajoute un nom de famille ou un surnom pour les distinguer.`);
       if (m.active) noms.set(n, m.id);
       if (m.active && m.date_sortie) p(`membre-sortie:${m.id}`, `${m.nom} est active mais a une date de sortie.`);
+      if (!DATE.test((_c = m.date_entree) != null ? _c : "")) p(`membre-entree:${m.id}`, `La date d'arrivée de ${m.nom} est invalide.`);
+      else if (m.date_sortie && m.date_sortie < m.date_entree) p(`membre-entree:${m.id}`, `${m.nom} ne peut pas partir avant d'être arrivée.`);
     }
     if (d.comptes.length > 0 && !d.comptes.some((c) => c.est_admin)) p("admin", "Il faut toujours une administratrice.");
     const relies = /* @__PURE__ */ new Map();
@@ -473,14 +475,14 @@ var TDF = (() => {
       }
       if (c.poste_valide && !c.poste) p(`compte-poste:${c.id}`, "Un poste validé doit être un vrai poste.");
       if (c.poste && c.poste_valide) {
-        const k = `${c.poste}/${(_c = c.rang) != null ? _c : "titulaire"}`;
+        const k = `${c.poste}/${(_d = c.rang) != null ? _d : "titulaire"}`;
         if (places.has(k)) p(`place:${k}`, "Deux personnes occupent la même place au bureau.");
         places.set(k, c.id);
       }
     }
     const numeros = /* @__PURE__ */ new Map();
     for (const t of d.tours) {
-      if (!DATE.test((_d = t.date) != null ? _d : "")) p(`tour-date:${t.id}`, `La date du tour n°${t.numero} est invalide.`);
+      if (!DATE.test((_e = t.date) != null ? _e : "")) p(`tour-date:${t.id}`, `La date du tour n°${t.numero} est invalide.`);
       if (t.hote_1 && t.hote_1 === t.hote_2) p(`tour-hotes:${t.id}`, `Les deux hôtes du tour n°${t.numero} sont la même personne.`);
       for (const h of [t.hote_1, t.hote_2]) if (h && !membres.has(h)) p(`tour-hote:${t.id}:${h}`, `Un hôte du tour n°${t.numero} n'est pas dans la liste de la famille.`);
       if (t.statut !== "annule") {
@@ -515,7 +517,7 @@ var TDF = (() => {
       if (!membres.has(x.membre_id)) p(`demande-membre:${x.id}`, "Une demande est faite au nom d’une personne qui n’existe pas.");
       for (const t of x.tours) if (!tours.has(t)) p(`demande-tour:${x.id}:${t}`, "Une demande porte sur un tour qui n’existe pas.");
     }
-    for (const c of (_e = d.comptages) != null ? _e : []) if (!tours.has(c.tour_id)) p(`comptage-tour:${c.id}`, "Un comptage est rattaché à un tour qui n’existe pas.");
+    for (const c of (_f = d.comptages) != null ? _f : []) if (!tours.has(c.tour_id)) p(`comptage-tour:${c.id}`, "Un comptage est rattaché à un tour qui n’existe pas.");
     const r = d.reglages;
     if (r.heure_limite <= r.heure_debut) p("reglages-heures", "L’heure limite doit être après l’heure de début.");
     if (r.amende_retard_2 < r.amende_retard_1) p("reglages-retard", "L’amende après l’heure limite doit être au moins égale à la première.");
@@ -590,6 +592,11 @@ var TDF = (() => {
         res.push({ cle: `cot-montant:${t.id}`, message: `La cotisation du tour n°${t.numero} est de ${m} FCFA (${m / nb} pour chaque hôte) : ${x.montant} ne correspond pas.` });
       if (x.moyen && x.moyen !== "especes" && x.moyen !== "mobile_money") res.push({ cle: `cot-moyen:${t.id}`, message: "Moyen de paiement inconnu." });
       if (estHote(t, x.membre_id)) res.push({ cle: `cot-hote:${t.id}`, message: `${nom(x.membre_id)} reçoit ce tour : elle ne cotise pas, elle reçoit.` });
+      if (x.complement !== null && x.complement !== void 0) {
+        const ok = !!x.complement_pour && estHote(t, x.complement_pour) && !!x.date_complement && !x.pour_hote && (m === null || x.complement === m / nb);
+        if (!ok) res.push({ cle: `cot-complement:${t.id}`, message: `Le complément de cotisation du tour n°${t.numero} doit être la part d'une hôte (${m === null ? "" : m / nb + " FCFA"}), qui complète la cotisation.` });
+        if (x.moyen_complement && x.moyen_complement !== "especes" && x.moyen_complement !== "mobile_money") res.push({ cle: `cot-moyen:${t.id}`, message: "Moyen de paiement inconnu." });
+      }
     }
     const comptesAvant = new Map(avant.comptes.map((c) => [c.id, c]));
     for (const c of apres.comptes) {
@@ -626,7 +633,20 @@ var TDF = (() => {
       ["created_at", "s"]
     ],
     presences: [["tour_id", "s"], ["membre_id", "s"], ["statut", "s"], ["heure_arrivee", "s"], ["updated_at", "s"]],
-    cotisations: [["tour_id", "s"], ["membre_id", "s"], ["montant", "n"], ["payee", "b"], ["date_paiement", "s"], ["saisie_par", "s"], ["pour_hote", "s"], ["moyen", "s"]],
+    cotisations: [
+      ["tour_id", "s"],
+      ["membre_id", "s"],
+      ["montant", "n"],
+      ["payee", "b"],
+      ["date_paiement", "s"],
+      ["saisie_par", "s"],
+      ["pour_hote", "s"],
+      ["moyen", "s"],
+      ["complement", "n"],
+      ["complement_pour", "s"],
+      ["date_complement", "s"],
+      ["moyen_complement", "s"]
+    ],
     amendes: [
       ["id", "s"],
       ["membre_id", "s"],
@@ -678,6 +698,7 @@ var TDF = (() => {
   var ENUMS = {
     "presences.statut": ["presente", "absente", null],
     "cotisations.moyen": ["especes", "mobile_money", null],
+    "cotisations.moyen_complement": ["especes", "mobile_money", null],
     "amendes.moyen": ["especes", "mobile_money", null],
     "tours.statut": ["a_venir", "en_cours", "termine", "annule"],
     "amendes.type": ["retard", "absences", "autre"],

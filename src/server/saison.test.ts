@@ -168,11 +168,21 @@ describe('une saison complète', () => {
     expect(cagnotte(etat.data, t6()).parHote.map((h) => [h.id, h.recu])).toEqual([['m5', 3000], ['m6', 1500]]);
     expect(attenduSeance(etat.data, t6())).toMatchObject({ especes: 3000, mobile: 1500 });
     ok(f.sec, { kind: 'rpc', fn: 'terminer_tour', args: { p_tour: 't6' } });
-    // au prochain tour de m3, m6 ne cotise que pour l'autre hôte (la cotisation est passée à 3 000 : la moitié)
+    // m6 devait sa part à m3 depuis le tour n°2 (non versée) : m3 qui saute m6 au tour n°6, c'est la compensation
+    const dues = (m: string, t: string) => cotisationsDues(etat.data).filter((d) => d.membre_id === m && d.tour.id === t).map((d) => [d.montant, d.hotes]);
+    // (m5 aussi lui devait sa part : m3 a quand même cotisé pour m5, donc la dette de m5 reste)
+    expect(dispenses(etat.data, t6(), 'm3').map((d) => [d.hote, d.raison, d.tour.id])).toEqual([['m5', 'compensation', 't2'], ['m6', 'compensation', 't2']]);
+    expect(dues('m3', 't6')).toEqual([]);
+    // (personne n'a cotisé au tour n°2 de ce test) : m6 ne doit plus que la part de m4 ; m5 doit toujours les deux
+    expect(dues('m6', 't2')).toEqual([[1500, ['m4']]]);
+    expect(dues('m5', 't2')).toEqual([[3000, ['m3', 'm4']]]);
+    // m1, absente au tour n°6, n'a rien versé : elle doit leur part aux deux hôtes (3 000 à présent : 1 500 chacune)
+    expect(dues('m1', 't6')).toEqual([[3000, ['m5', 'm6']]]);
+    // au tour de m1, m6 ne cotise donc pas pour elle (seulement pour l'autre hôte)
     ok(f.pres, tour('t7', 7, '2027-05-16', 'm3', 'm1'));
     const t7 = () => etat.data.tours.find((t) => t.id === 't7')!;
     expect(attenduDe(etat.data, t7(), 'm6')).toBe(1500);
-    expect(dispenses(etat.data, t7(), 'm6').map((d) => d.de)).toEqual(['m3']);
+    expect(dispenses(etat.data, t7(), 'm6').map((d) => [d.hote, d.raison, d.tour.id])).toEqual([['m1', 'compensation', 't6']]);
 
     // À la fin : rien d'incohérent, rien d'effacé, tout est au journal
     expect(problemes(etat.data)).toEqual([]);

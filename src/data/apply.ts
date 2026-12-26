@@ -89,7 +89,7 @@ function defaults(table: TableName, ctx: ApplyCtx): Row {
     case 'demandes':
       return { statut: 'en_attente', decidee_par: null, date_decision: null, commentaire: null, tours: [], created_at: ctx.now };
     case 'cotisations':
-      return { saisie_par: ctx.compteId, date_paiement: null, pour_hote: null, moyen: null };
+      return { saisie_par: ctx.compteId, date_paiement: null, pour_hote: null, moyen: null, complement: null, complement_pour: null, date_complement: null, moyen_complement: null };
     case 'presences':
       return { heure_arrivee: null, updated_at: ctx.now };
     case 'annonces':
