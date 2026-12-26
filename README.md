@@ -24,7 +24,7 @@
 - **Data invariants, enforced on both sides.** `src/lib/coherence.ts` lists the rules that must always hold (no host paying or marked absent, no paid fine cancelled or re-priced, no finished tour reopened, no duplicate fine, no unknown member or tour, always one admin…). The server refuses any write that would break one, and the app runs the same check before sending, so offline phones get the same answer.
 - **Property-based test.** `invariants.test.ts` replays 7,500 random writes, good and bad, from every bureau role, and checks after each one that every invariant still holds, nothing was deleted, nobody wrote outside their rights, the app and the server gave the same verdict, and the change was logged. A full season (draw, late arrivals, contributions, closing, absences, leave, cash count, cancelled tour) is replayed to the franc in `saison.test.ts`.
 - **No silent failure.** A write refused by the server after the fact (sent offline) stays on screen until read; unsent changes are never dropped, even when the phone's storage is unreadable; a crashing screen shows a recovery page instead of a blank one.
-- **Tested where it matters.** 71 unit tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. 22 Playwright tests run real phone flows on every push, against the local backend (the family code never in a link, sent or stored in clear, the bureau on two phones, the "it's not me" account bug, an offline write refused by the server, every demo role and tab, the séance, debts and offsetting, a newcomer, paying a debt later, cash vs mobile money, nothing opens before the day).
+- **Tested where it matters.** 71 unit tests cover the business rules, the permission checks and the security of the backend: PIN hashing, lockout after 5 failures (and 6 hours after 15), signed sessions, input sanitising, amounts that must be positive whole FCFA, and a "no one judges their own case" rule (a treasurer cannot cancel her own fine or approve her own leave request). Another test runs **the generated `Code.gs` inside a fake Google runtime**. That fake reproduces Sheets quirks such as numbers and dates being converted automatically and formula injection. 23 Playwright tests run real phone flows on every push, against the local backend (the family code never in a link, sent or stored in clear, the bureau on two phones, the "it's not me" account bug, logging in to the bureau after tapping someone else's name, an offline write refused by the server, every demo role and tab, the séance, debts and offsetting, a newcomer, paying a debt later, cash vs mobile money, nothing opens before the day).
 
 ## Architecture
 
@@ -48,7 +48,7 @@ React 19 · TypeScript · Vite · vite-plugin-pwa (Workbox) · Google Apps Scrip
 npm install
 npm run dev      # demo mode
 npm test         # 71 unit tests
-npm run e2e      # 22 browser tests (Playwright)
+npm run e2e      # 23 browser tests (Playwright)
 npm run serveur  # local backend (family code WAXX-2027); then: VITE_API_URL=http://localhost:8787 npm run dev
 ```
 

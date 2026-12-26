@@ -130,8 +130,8 @@ test("une membre demande un poste depuis son téléphone : elle n'a aucun droit 
   await page.getByRole('button', { name: 'Famille' }).click();
   await page.getByRole('button', { name: /Je fais partie du bureau/ }).click();
   await panneau(page).getByRole('button', { name: 'Première fois' }).click();
-  const qui = panneau(page).getByText('Fatou Sarr');
-  if (!(await qui.count())) await panneau(page).getByText('Fatou Sarr').click();
+  // son nom n'est jamais choisi d'avance (même si elle l'a touché sur ce téléphone) : elle le choisit
+  await panneau(page).getByText('Fatou Sarr').click();
   await panneau(page).getByRole('button', { name: /Trésorerie/ }).click();
   await panneau(page).getByPlaceholder('77 123 45 67').fill('77 100 00 03');
   await panneau(page).locator('input[type=password]').nth(0).fill('1357');
@@ -185,4 +185,34 @@ test('une modification faite hors ligne puis refusée par le serveur reste affic
   await bandeau.getByRole('button', { name: 'J’ai compris' }).click();
   await expect(bandeau).toHaveCount(0);
   await tel1.garde.verifier();
+});
+
+test('se connecter au bureau après avoir choisi un autre nom : on est son compte, pas le nom choisi', async ({ browser }) => {
+  // un compte du bureau pas encore relié à un nom de la liste (comme celui de l'administratrice au début)
+  const post = (body: object) => fetch('http://localhost:8788/', { method: 'POST', body: JSON.stringify({ code: CODE_E2E, ...body }) }).then((r) => r.json());
+  expect(await post({ action: 'inscription', nom: 'Khady (compte)', membre_id: null, telephone: '77 100 00 04', pin: '4826', poste_demande: 'ambiance' })).toMatchObject({ ok: true });
+  const { page, garde } = await telephone(browser);
+  await ouvrirLienFamille(page);
+  // sur ce téléphone, on touche d'abord le nom d'une autre (Awa)
+  await page.getByText('Awa Diop').click();
+  const oui = page.getByRole('button', { name: /Oui, c.est moi|C'est moi/ });
+  if (await oui.count()) await oui.first().click();
+  await page.getByRole('button', { name: 'Famille' }).click();
+  await page.getByRole('button', { name: /Je fais partie du bureau/ }).click();
+  await panneau(page).getByPlaceholder('77 123 45 67').fill('77 100 00 04');
+  await panneau(page).locator('input[type=password]').first().fill('4826');
+  await panneau(page).getByRole('button', { name: 'Me connecter' }).click();
+  // la carte montre le compte connecté, pas « Awa Diop »
+  const carte = page.locator('section.carte').filter({ hasText: 'Quitter l\'espace bureau' });
+  await expect(carte).toContainText('Khady (compte)');
+  await expect(carte).not.toContainText('Awa Diop');
+  await expect(carte).toContainText(/pas encore relié à ton nom/);
+  // elle relie son compte à son propre nom
+  await carte.getByRole('button', { name: 'Choisir mon nom' }).click();
+  await panneau(page).getByText('Khady Fall').click();
+  await panneau(page).getByRole('button', { name: /Oui, c'est moi : Khady/ }).click();
+  await expect.poll(() => classeur().data.comptes.find((c) => c.nom === 'Khady (compte)')?.membre_id).toBe(membreId('Khady Fall'));
+  await expect(carte).toContainText('Khady Fall');
+  expect(compteDe('Awa Diop')).toBeUndefined();
+  await garde.verifier();
 });

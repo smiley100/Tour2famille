@@ -7,7 +7,9 @@ import { prenom } from '../lib/format';
 export function useApp() {
   const s = useStore();
   const d = droits(s.me);
-  const moiId = s.me?.membre_id ?? s.moiId;
+  // Connectée au bureau : on est ce compte, et seulement lui. Son nom est celui auquel le compte est relié ;
+  // jamais le nom touché auparavant sur ce téléphone (« Qui es-tu ? »), qui peut être celui d'une autre.
+  const moiId = s.me ? s.me.membre_id : s.moiId;
   const moi = moiId ? (s.data.membres.find((m) => m.id === moiId) ?? null) : null;
   return { ...s, droits: d, moi };
 }

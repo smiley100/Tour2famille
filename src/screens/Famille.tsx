@@ -184,6 +184,7 @@ function MonCompte() {
         <div className="corps">
           <div className="nom">{moi?.nom ?? me?.nom ?? (moiId === 'visiteuse' ? 'Visiteuse' : 'Tu n’as pas encore choisi ton nom')}</div>
           <div className="detail">{statut}</div>
+          {me && !me.membre_id && <div className="detail gras montant-corail">⚠️ Ton compte n'est pas encore relié à ton nom dans la liste : touche « Choisir mon nom ».</div>}
           {sessionCourte && (
             <div className="detail">
               🔐 Connectée jusqu'à {new Date(fin!).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h')}

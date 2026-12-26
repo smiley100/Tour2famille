@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ouvrirDemo } from '../data/modeDemo';
 import { Avatar, Champ, Panneau, Pastille } from '../components/ui';
 import { useApp } from '../data/hooks';
-import { refresh, setCompteId, setMoi, useStore } from '../data/store';
+import { getState, refresh, setCompteId, setMoi, useStore } from '../data/store';
 import { toast } from '../data/toast';
 import { connexionBureau, ErreurServeur, inscriptionBureau, verifierCode, verifierConnexion, type Verification } from '../data/sheets';
 import { prenom } from '../lib/format';
@@ -133,9 +133,10 @@ export function QuiEsTuSheet({ ouvert, onFermer, onChoisi }: { ouvert: boolean; 
 
 /** Le bureau se connecte avec son numéro et un code secret à 4 chiffres (comme Wave ou Orange Money). */
 export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: () => void }) {
-  const { moi, data } = useApp();
+  const { data } = useApp();
   const [onglet, setOnglet] = useState<'connexion' | 'inscription'>(data.comptes.length === 0 ? 'inscription' : 'connexion');
-  const [tel, setTel] = useState(moi?.telephone ?? '');
+  // rien n'est rempli d'avance avec la personne choisie sur ce téléphone : c'est peut-être une autre
+  const [tel, setTel] = useState('');
   const [pin, setPin] = useState('');
   const [pin2, setPin2] = useState('');
   const [poste, setPoste] = useState<Poste | null>(null);
@@ -145,7 +146,8 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
   const [verif, setVerif] = useState<Verification | null>(null);
   const [reponse, setReponse] = useState('');
   const [otp, setOtp] = useState('');
-  const membre = data.membres.find((m) => m.id === (membreId ?? moi?.id));
+  // à l'inscription, on choisit son nom soi-même : jamais celui touché avant sur ce téléphone, qui peut être celui d'une autre
+  const membre = membreId ? data.membres.find((m) => m.id === membreId) : undefined;
   const premier = data.comptes.length === 0;
   // À chaque ouverture : « J'ai déjà mon code » dès qu'un compte existe
   useEffect(() => {
@@ -156,6 +158,9 @@ export function BureauSheet({ ouvert, onFermer }: { ouvert: boolean; onFermer: (
   const fin = async (compteId: string, texte: string) => {
     setCompteId(compteId);
     await refresh();
+    // ce téléphone devient celui de la personne du compte (si son compte est relié à son nom)
+    const relie = getState().data.comptes.find((c) => c.id === compteId)?.membre_id;
+    if (relie) setMoi(relie);
     toast(texte);
     setPin('');
     setPin2('');
