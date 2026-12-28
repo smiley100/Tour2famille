@@ -7,6 +7,7 @@ import { applyOp } from '../data/apply';
 import { uuid } from '../lib/base';
 import { conflitInteret, peutChangerPhoto, peutEcrire, photoEnAttente } from '../lib/perms';
 import { cassePar } from '../lib/coherence';
+import { conflitConcurrent } from '../lib/concurrence';
 import { POSTES, TABLE_KEYS, type Compte, type Data, type JournalEntry, type Poste, type TableName } from '../lib/types';
 import { cleDe, nettoyerOp } from './schema';
 
@@ -536,13 +537,23 @@ function ecrire(st: Stockage, r: Row): Reponse {
   let data = avant;
   const resultats: (string | null)[] = [];
   const ctx = { compteId, now: st.maintenant() };
+  // qui a modifié cette ligne en dernier (lu dans le journal seulement en cas de conflit, c'est rare)
+  let journal: JournalEntry[] | null = null;
+  const dernierAuteur = (table: TableName, ligne: Row): string | null => {
+    journal ??= st.lireJournal(false);
+    const id = cleDe(table, ligne);
+    let e: JournalEntry | undefined;
+    for (const x of journal) if (x.table_nom === table && x.ligne_id === id && (!e || x.created_at >= e.created_at)) e = x;
+    if (!e) return null;
+    return e.auteur_id === compteId ? 'toi-même (depuis un autre téléphone)' : (e.auteur_nom ?? null);
+  };
   for (const brut of ops) {
     const op = nettoyerOp(brut);
     if (typeof op === 'string') {
       resultats.push(op);
       continue;
     }
-    const refus = peutEcrire(compte, op) ?? conflitInteret(data, compte, op);
+    const refus = peutEcrire(compte, op) ?? conflitInteret(data, compte, op) ?? conflitConcurrent(data, op, dernierAuteur);
     if (refus) {
       resultats.push(refus);
       continue;

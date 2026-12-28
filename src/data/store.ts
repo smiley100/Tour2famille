@@ -4,6 +4,7 @@ import { BackendError, type Backend } from './backend';
 import { toast } from './toast';
 import { conflitInteret, peutEcrire } from '../lib/perms';
 import { cassePar } from '../lib/coherence';
+import { avecAttendu } from '../lib/concurrence';
 import { EMPTY_DATA, type Compte, type Data, type Op } from '../lib/types';
 import { aujourdhui, uuid } from '../lib/format';
 import { majPhotos } from './photos';
@@ -241,7 +242,13 @@ export function mutate(op: Op | Op[], opts: { skipCheck?: boolean; message?: str
       d = suivant;
     }
   }
-  for (const o of ops) queue.push({ id: uuid(), op: o, at: new Date().toISOString() });
+  // chaque écriture emporte ce que l'écran montrait (voir concurrence.ts) : rien n'écrase ce qu'une autre a fait entre-temps
+  let vu = state.data;
+  const ctxVu = { compteId: state.me?.id ?? null, now: new Date().toISOString() };
+  for (const o of ops) {
+    queue.push({ id: uuid(), op: avecAttendu(vu, o), at: new Date().toISOString() });
+    vu = applyOp(vu, o, ctxVu);
+  }
   saveQueue();
   recompute();
   if (opts.message) toast(opts.message, 'success');
@@ -252,7 +259,7 @@ export function mutate(op: Op | Op[], opts: { skipCheck?: boolean; message?: str
 async function flush() {
   if (!backend || flushing || state.sessionExpiree) return;
   flushing = true;
-  let wrote = false;
+  let wrote = false; // écrit ou refusé : dans les deux cas, on recharge pour montrer ce qui est vraiment noté
   try {
     while (queue.length > 0) {
       const lot = backend.runBatch ? queue.slice(0, 25) : queue.slice(0, 1);
@@ -288,10 +295,11 @@ async function flush() {
       saveQueue();
       resultats.forEach((r, i) => {
         if (!r) confirmees.push({ op: lot[i].op, n: ++numeroEcriture });
+        wrote = true;
         if (r) {
           toast(`Modification refusée : ${r}`, 'error');
           noterRefus(r);
-        } else wrote = true;
+        }
       });
       recompute({ online: true });
     }

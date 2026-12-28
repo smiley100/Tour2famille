@@ -165,9 +165,9 @@ var TDF = (() => {
     }
     return s;
   }
-  function seanceDeComptage(data, jour) {
+  function seanceDeComptage(data, jour2) {
     var _a;
-    return (_a = trierTours(data.tours.filter((t) => t.statut !== "annule")).find((t) => t.date >= jour)) != null ? _a : null;
+    return (_a = trierTours(data.tours.filter((t) => t.statut !== "annule")).find((t) => t.date >= jour2)) != null ? _a : null;
   }
   function dejaCompte(data, moment) {
     var _a;
@@ -383,8 +383,11 @@ var TDF = (() => {
       if (existing.montant === montant && existing.motif === motif) return data;
       amendes[idx] = { ...existing, montant, motif };
     } else {
+      const deja = data.amendes.filter((x) => x.tour_id === tourId && x.membre_id === membreId && x.type === "retard").length;
+      let id = `retard-${tourId}-${membreId}-${deja + 1}`;
+      if (data.amendes.some((x) => x.id === id)) id = uuid();
       const a = {
-        id: uuid(),
+        id,
         membre_id: membreId,
         tour_id: tourId,
         type: "retard",
@@ -835,6 +838,7 @@ var TDF = (() => {
       if (a.annulee && !x.annulee) res.push({ cle: `appel-desannule:${x.id}`, message: "Un appel annulé le reste : fais-en un nouveau." });
       if (!a.annulee && x.annulee && !String((_j = x.motif_annulation) != null ? _j : "").trim()) res.push({ cle: `appel-motif-annulation:${x.id}`, message: "Dis pourquoi tu annules cet appel." });
     }
+    for (const x of doublons(avant, apres)) res.push(x);
     const soldeAvant = soldeCaisse(avant).total;
     const soldeApres = soldeCaisse(apres).total;
     if (soldeApres < 0 && soldeApres < soldeAvant)
@@ -846,12 +850,170 @@ var TDF = (() => {
     }
     return res;
   }
+  var norm = (s) => String(s != null ? s : "").trim().toLowerCase().replace(/\s+/g, " ");
+  var jour = (s) => String(s != null ? s : "").slice(0, 10);
+  function doublons(avant, apres) {
+    var _a, _b;
+    const res = [];
+    const nomDe = (id) => {
+      var _a2, _b2;
+      return (_b2 = (_a2 = apres.membres.find((m) => m.id === id)) == null ? void 0 : _a2.nom) != null ? _b2 : "cette personne";
+    };
+    const nouvelles = (a = [], b = []) => {
+      const ids = new Set(a.map((x) => x.id));
+      return b.filter((x) => !ids.has(x.id));
+    };
+    for (const n of nouvelles(avant.amendes, apres.amendes)) {
+      if (n.type === "absences" && n.tour_id) {
+        const deja = avant.amendes.find((a) => a.type === "absences" && a.membre_id === n.membre_id && a.tour_id === n.tour_id && (!a.annulee || a.motif_annulation !== MOTIF_CADUQUE));
+        if (deja) res.push({ cle: `doublon-amende:${n.id}`, message: `La décision sur l’amende d’absences de ${nomDe(n.membre_id)} est déjà prise (${deja.annulee ? "non appliquée" : "appliquée"}).` });
+      }
+      if (n.type === "autre" && !n.annulee) {
+        const deja = avant.amendes.find((a) => {
+          var _a2, _b2;
+          return a.type === "autre" && !a.annulee && a.membre_id === n.membre_id && ((_a2 = a.tour_id) != null ? _a2 : null) === ((_b2 = n.tour_id) != null ? _b2 : null) && a.montant === n.montant && norm(a.motif) === norm(n.motif) && jour(a.created_at) === jour(n.created_at);
+        });
+        if (deja) res.push({ cle: `doublon-amende:${n.id}`, message: `Cette amende est déjà notée aujourd’hui pour ${nomDe(n.membre_id)} (${deja.montant} FCFA, « ${deja.motif} »). Si c’en est vraiment une deuxième, précise-le dans le motif.` });
+      }
+    }
+    for (const n of nouvelles(avant.demandes, apres.demandes)) {
+      const cle = (t) => [...t].sort().join(",");
+      const deja = avant.demandes.find((d) => d.membre_id === n.membre_id && d.type === n.type && cle(d.tours) === cle(n.tours) && norm(d.motif) === norm(n.motif) && jour(d.created_at) === jour(n.created_at));
+      if (deja) res.push({ cle: `doublon-demande:${n.id}`, message: `Cette demande de ${nomDe(n.membre_id)} est déjà enregistrée (${deja.statut === "acceptee" ? "acceptée" : deja.statut === "refusee" ? "refusée" : "en attente"}).` });
+    }
+    for (const n of nouvelles(avant.appels, apres.appels)) {
+      const deja = ((_a = avant.appels) != null ? _a : []).find((a) => !a.annulee && a.date === n.date && norm(a.motif) === norm(n.motif));
+      if (deja && !n.annulee) res.push({ cle: `doublon-appel:${n.id}`, message: `L’appel « ${deja.motif} » est déjà lancé aujourd’hui (${deja.montant} FCFA par personne).` });
+    }
+    for (const n of nouvelles(avant.caisse, apres.caisse)) {
+      if (n.annulee || n.appel_id) continue;
+      const deja = ((_b = avant.caisse) != null ? _b : []).find((m) => {
+        var _a2, _b2;
+        return !m.annulee && !m.appel_id && m.sens === n.sens && m.montant === n.montant && ((_a2 = m.membre_id) != null ? _a2 : null) === ((_b2 = n.membre_id) != null ? _b2 : null) && norm(m.motif) === norm(n.motif) && jour(m.date_paiement) === jour(n.date_paiement);
+      });
+      if (deja) res.push({ cle: `doublon-caisse:${n.id}`, message: `${n.sens === "sortie" ? "Cette dépense" : "Cette entrée"} est déjà notée aujourd’hui (${n.montant} FCFA, « ${deja.motif} »). Si c’en est vraiment une deuxième, précise-le dans le motif.` });
+    }
+    for (const n of nouvelles(avant.tours, apres.tours)) {
+      if (n.statut === "annule") continue;
+      const deja = avant.tours.find((t) => t.statut !== "annule" && t.date === n.date);
+      if (deja) res.push({ cle: `doublon-tour:${n.id}`, message: `Le tour n°${deja.numero} est déjà programmé le ${deja.date.split("-").reverse().join("/")} (chez ${nomDe(deja.hote_1)} & ${nomDe(deja.hote_2)}).` });
+    }
+    for (const n of nouvelles(avant.annonces, apres.annonces)) {
+      if (avant.annonces.some((a) => !a.archivee && norm(a.texte) === norm(n.texte))) res.push({ cle: `doublon-annonce:${n.id}`, message: "Cette annonce est déjà publiée." });
+    }
+    return res;
+  }
   function cassePar(avant, apres, aujourdhui) {
     var _a, _b;
     const deja = new Set(problemes(avant).map((x) => x.cle));
     const nouveau = problemes(apres).find((x) => !deja.has(x.cle));
     if (nouveau) return nouveau.message;
     return (_b = (_a = transitionsInterdites(avant, apres, aujourdhui)[0]) == null ? void 0 : _a.message) != null ? _b : null;
+  }
+
+  // src/lib/format.ts
+  var NBSP = " ";
+  function fcfa(n, aFixer = "à fixer") {
+    if (n === null || n === void 0 || Number.isNaN(n)) return aFixer;
+    const s = Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+    return `${s}${NBSP}FCFA`;
+  }
+  var fmtLong = new Intl.DateTimeFormat("fr-FR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC"
+  });
+  var fmtShort = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "UTC" });
+  var fmtShortYear = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+  // src/lib/concurrence.ts
+  var CONTEXTE = {
+    presences: ["statut", "heure_arrivee"],
+    cotisations: ["payee", "montant", "pour_hote", "complement"],
+    amendes: ["montant", "payee", "annulee"],
+    demandes: ["statut"],
+    tours: ["statut", "date", "hote_1", "hote_2"],
+    caisse: ["annulee"],
+    appels: ["annulee", "dispensees"],
+    membres: ["active"]
+  };
+  function ligneDe(data, table, cle) {
+    if (table === "reglages") return data.reglages;
+    const liste = data[table];
+    return liste.find((r) => TABLE_KEYS[table].every((k) => r[k] === cle[k]));
+  }
+  var pareil = (a, b) => JSON.stringify(a != null ? a : null) === JSON.stringify(b != null ? b : null);
+  function champsDe(op) {
+    var _a;
+    if (op.kind === "rpc" || op.kind === "insert") return [];
+    const ecrits = Object.keys(op.kind === "update" ? op.patch : op.row).filter((k) => !TABLE_KEYS[op.table].includes(k));
+    return [.../* @__PURE__ */ new Set([...ecrits, ...(_a = CONTEXTE[op.table]) != null ? _a : []])];
+  }
+  function conflitConcurrent(data, op, qui) {
+    var _a, _b, _c, _d, _e, _f;
+    if (op.kind === "rpc" || !("attendu" in op) || op.attendu === void 0) return null;
+    if (op.kind === "insert") {
+      if (op.table !== "comptages") return null;
+      const vu = (_b = (_a = op.attendu) == null ? void 0 : _a._dernier) != null ? _b : null;
+      const dernier = ((_c = data.comptages) != null ? _c : []).filter((c) => c.tour_id === op.row.tour_id).sort((a, b) => a.created_at < b.created_at ? 1 : -1)[0];
+      if (((_d = dernier == null ? void 0 : dernier.id) != null ? _d : null) === vu || !dernier) return null;
+      return `Un comptage de ce tour vient d’être enregistré par ${(_e = qui("comptages", dernier)) != null ? _e : "quelqu’un du bureau"} (espèces ${fcfa(dernier.montant_especes_compte)}, mobile money ${fcfa(dernier.montant_mobile_compte)}). Regarde-le avant d’en refaire un : le tien n’a pas été enregistré.`;
+    }
+    const cle = op.kind === "update" ? op.key : op.row;
+    const ligne = ligneDe(data, op.table, cle);
+    const nouveau = op.kind === "update" ? op.patch : op.row;
+    const attendu = op.attendu;
+    if (!ligne) {
+      if (op.kind === "update" && op.table !== "reglages") return "Cette ligne n’existe pas (ou plus) sur le serveur : rien n’a été modifié. L’écran se met à jour, regarde ce qui est noté et refais si besoin.";
+      return null;
+    }
+    let different = false;
+    if (attendu === null) {
+      different = Object.keys(nouveau).some((k) => !TABLE_KEYS[op.table].includes(k) && k in ligne && !pareil(ligne[k], nouveau[k]));
+    } else {
+      for (const k of champsDe(op)) {
+        if (!(k in attendu) || !(k in ligne)) continue;
+        const vu = attendu[k];
+        if (pareil(ligne[k], vu)) continue;
+        if (k in nouveau && pareil(ligne[k], nouveau[k])) continue;
+        different = true;
+      }
+    }
+    if (!different) return null;
+    const d = decrire(data, op.table, ligne);
+    return `${d[0].toUpperCase() + d.slice(1)}, par ${(_f = qui(op.table, ligne)) != null ? _f : "quelqu’un du bureau"}. Ta modification n’a pas été faite, pour ne rien écraser : regarde ce qui est noté maintenant et refais-la si besoin.`;
+  }
+  function decrire(data, table, l) {
+    var _a, _b, _c, _d;
+    const nom = (id) => {
+      var _a2, _b2;
+      return (_b2 = (_a2 = data.membres.find((m) => m.id === id)) == null ? void 0 : _a2.nom) != null ? _b2 : "cette personne";
+    };
+    const moyen = (m) => m === "mobile_money" ? "par mobile money" : "en espèces";
+    switch (table) {
+      case "presences":
+        return `${nom(l.membre_id)} est déjà notée ${l.statut === "presente" ? `là à ${heure(String((_a = l.heure_arrivee) != null ? _a : ""))}` : l.statut === "absente" ? "absente" : "sans statut"}`;
+      case "cotisations":
+        return l.payee ? `la cotisation de ${nom(l.membre_id)} est déjà notée : ${fcfa(l.montant)} ${moyen(l.moyen)}${l.pour_hote ? ` (pour ${nom(l.pour_hote)} seulement)` : ""}` : `la cotisation de ${nom(l.membre_id)} a été modifiée (pas payée pour l’instant)`;
+      case "amendes":
+        return l.annulee ? `cette amende de ${nom(l.membre_id)} est déjà annulée${l.motif_annulation ? ` (« ${l.motif_annulation} »)` : ""}` : l.payee ? `cette amende de ${nom(l.membre_id)} est déjà notée réglée : ${fcfa(l.montant)} ${moyen(l.moyen)}` : `cette amende de ${nom(l.membre_id)} a été modifiée : ${fcfa(l.montant)}, pas encore réglée`;
+      case "demandes":
+        return `la demande de ${nom(l.membre_id)} est déjà ${l.statut === "acceptee" ? "acceptée" : l.statut === "refusee" ? "refusée" : "en attente"}`;
+      case "tours":
+        return `le tour n°${l.numero} a été modifié (${String((_b = l.date) != null ? _b : "").split("-").reverse().join("/")}, ${l.statut === "annule" ? "annulé" : l.statut === "termine" ? "terminé" : l.statut === "en_cours" ? "en cours" : "à venir"})`;
+      case "caisse":
+        return l.annulee ? "ce mouvement de la caisse est déjà annulé" : "ce mouvement de la caisse a été modifié";
+      case "appels":
+        return l.annulee ? "cet appel à cotiser est déjà annulé" : `cet appel à cotiser a été modifié (dispensées : ${((_c = l.dispensees) != null ? _c : []).map(nom).join(", ") || "aucune"})`;
+      case "membres":
+        return `la fiche de ${String((_d = l.nom) != null ? _d : "")} a été modifiée`;
+      case "reglages":
+        return "les réglages ont été modifiés";
+      default:
+        return "cela a été modifié juste avant toi";
+    }
   }
 
   // src/server/schema.ts
@@ -1060,7 +1222,7 @@ var TDF = (() => {
       if (typeof row === "string") return row;
       if (table === "reglages") row.id = 1;
       if (cles.some((k) => row[k] === null || row[k] === void 0 || row[k] === "")) return "Identifiant manquant.";
-      return { kind: o.kind, table, row };
+      return avecAttenduNettoye({ kind: o.kind, table, row }, o.attendu);
     }
     if (o.kind === "update") {
       const key = o.key;
@@ -1070,9 +1232,22 @@ var TDF = (() => {
       for (const k of cles) delete patch[k];
       const k2 = {};
       for (const k of cles) k2[k] = table === "reglages" ? 1 : key[k];
-      return { kind: "update", table, key: k2, patch };
+      return avecAttenduNettoye({ kind: "update", table, key: k2, patch }, o.attendu);
     }
     return "Écriture invalide.";
+  }
+  function avecAttenduNettoye(op, brut) {
+    if (op.kind === "rpc" || brut === void 0) return op;
+    if (brut === null) return { ...op, attendu: null };
+    if (typeof brut !== "object" || Array.isArray(brut)) return op;
+    const cols = new Map(SCHEMA[op.table]);
+    const attendu = {};
+    for (const [k, v] of Object.entries(brut)) {
+      if (k === "_dernier") attendu[k] = typeof v === "string" ? v : null;
+      const t = cols.get(k);
+      if (t) attendu[k] = convertir(v, t);
+    }
+    return { ...op, attendu };
   }
   function reglagesDepuis(o) {
     const x = o != null ? o : {};
@@ -1520,7 +1695,7 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     return { ok: true, maj };
   }
   function ecrire(st, r) {
-    var _a, _b;
+    var _a, _b, _c;
     const compteId = lireJeton(st, r.jeton);
     if (!compteId) return err("session", "Reconnecte-toi au bureau (onglet Famille).");
     const avant = st.lire();
@@ -1530,13 +1705,23 @@ Si ce n’est pas toi qui essaies de te connecter, change ton code secret dans l
     let data = avant;
     const resultats = [];
     const ctx = { compteId, now: st.maintenant() };
+    let journal = null;
+    const dernierAuteur = (table, ligne) => {
+      var _a2;
+      journal != null ? journal : journal = st.lireJournal(false);
+      const id = cleDe(table, ligne);
+      let e;
+      for (const x of journal) if (x.table_nom === table && x.ligne_id === id && (!e || x.created_at >= e.created_at)) e = x;
+      if (!e) return null;
+      return e.auteur_id === compteId ? "toi-même (depuis un autre téléphone)" : (_a2 = e.auteur_nom) != null ? _a2 : null;
+    };
     for (const brut of ops) {
       const op = nettoyerOp(brut);
       if (typeof op === "string") {
         resultats.push(op);
         continue;
       }
-      const refus = (_b = peutEcrire(compte, op)) != null ? _b : conflitInteret(data, compte, op);
+      const refus = (_c = (_b = peutEcrire(compte, op)) != null ? _b : conflitInteret(data, compte, op)) != null ? _c : conflitConcurrent(data, op, dernierAuteur);
       if (refus) {
         resultats.push(refus);
         continue;
@@ -1845,8 +2030,8 @@ Code de la famille : ${p.getProperty("CODE_FAMILLE")}
     const ss = classeur();
     const it = DriveApp.getFoldersByName(DOSSIER_SAUVEGARDES);
     const dossier = it.hasNext() ? it.next() : DriveApp.createFolder(DOSSIER_SAUVEGARDES);
-    const jour = Utilities.formatDate(/* @__PURE__ */ new Date(), "Africa/Dakar", "yyyy-MM-dd");
-    DriveApp.getFileById(ss.getId()).makeCopy("Sauvegarde tour de famille " + jour, dossier);
+    const jour2 = Utilities.formatDate(/* @__PURE__ */ new Date(), "Africa/Dakar", "yyyy-MM-dd");
+    DriveApp.getFileById(ss.getId()).makeCopy("Sauvegarde tour de famille " + jour2, dossier);
     const limite = Date.now() - 60 * 24 * 3600 * 1e3;
     const fichiers = dossier.getFiles();
     while (fichiers.hasNext()) {

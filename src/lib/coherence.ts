@@ -1,4 +1,4 @@
-import { estHote, membreALaDate, soldeCaisse } from './rules';
+import { estHote, membreALaDate, MOTIF_CADUQUE, soldeCaisse } from './rules';
 import type { Data, Op, StatutTour, Tour } from './types';
 
 /**
@@ -279,6 +279,9 @@ export function transitionsInterdites(avant: Data, apres: Data, aujourdhui?: str
     if (a.annulee && !x.annulee) res.push({ cle: `appel-desannule:${x.id}`, message: 'Un appel annulé le reste : fais-en un nouveau.' });
     if (!a.annulee && x.annulee && !String(x.motif_annulation ?? '').trim()) res.push({ cle: `appel-motif-annulation:${x.id}`, message: 'Dis pourquoi tu annules cet appel.' });
   }
+  // --- Deux du bureau qui créent la même chose (la titulaire et son adjointe, deux téléphones, un double toucher)
+  for (const x of doublons(avant, apres)) res.push(x);
+
   // on ne dépense pas l'argent que la caisse n'a pas
   const soldeAvant = soldeCaisse(avant).total;
   const soldeApres = soldeCaisse(apres).total;
@@ -289,6 +292,57 @@ export function transitionsInterdites(avant: Data, apres: Data, aujourdhui?: str
   for (const c of apres.comptes) {
     const a = comptesAvant.get(c.id);
     if (a?.est_admin && !c.est_admin && !apres.comptes.some((x) => x.est_admin)) res.push({ cle: 'admin-derniere', message: 'Il faut toujours une administratrice.' });
+  }
+  return res;
+}
+
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const jour = (s: unknown) => String(s ?? '').slice(0, 10);
+
+/**
+ * Les créations en double : une ligne nouvelle (identifiant inconnu) qui dit la même chose qu'une ligne déjà là.
+ * Chaque téléphone crée ses lignes avec son propre identifiant : sans cela, deux personnes qui notent la même
+ * amende, la même dépense ou le même appel en même temps les compteraient deux fois.
+ */
+function doublons(avant: Data, apres: Data): Probleme[] {
+  const res: Probleme[] = [];
+  const nomDe = (id: unknown) => apres.membres.find((m) => m.id === id)?.nom ?? 'cette personne';
+  const nouvelles = <T extends { id: string }>(a: T[] = [], b: T[] = []) => {
+    const ids = new Set(a.map((x) => x.id));
+    return b.filter((x) => !ids.has(x.id));
+  };
+  for (const n of nouvelles(avant.amendes, apres.amendes)) {
+    // la décision sur une amende « 2 absences » (appliquée, ou non appliquée avec un motif) ne se prend qu'une fois
+    if (n.type === 'absences' && n.tour_id) {
+      const deja = avant.amendes.find((a) => a.type === 'absences' && a.membre_id === n.membre_id && a.tour_id === n.tour_id && (!a.annulee || a.motif_annulation !== MOTIF_CADUQUE));
+      if (deja) res.push({ cle: `doublon-amende:${n.id}`, message: `La décision sur l’amende d’absences de ${nomDe(n.membre_id)} est déjà prise (${deja.annulee ? 'non appliquée' : 'appliquée'}).` });
+    }
+    if (n.type === 'autre' && !n.annulee) {
+      const deja = avant.amendes.find((a) => a.type === 'autre' && !a.annulee && a.membre_id === n.membre_id && (a.tour_id ?? null) === (n.tour_id ?? null) && a.montant === n.montant && norm(a.motif) === norm(n.motif) && jour(a.created_at) === jour(n.created_at));
+      if (deja) res.push({ cle: `doublon-amende:${n.id}`, message: `Cette amende est déjà notée aujourd’hui pour ${nomDe(n.membre_id)} (${deja.montant} FCFA, « ${deja.motif} »). Si c’en est vraiment une deuxième, précise-le dans le motif.` });
+    }
+  }
+  for (const n of nouvelles(avant.demandes, apres.demandes)) {
+    const cle = (t: string[]) => [...t].sort().join(',');
+    const deja = avant.demandes.find((d) => d.membre_id === n.membre_id && d.type === n.type && cle(d.tours) === cle(n.tours) && norm(d.motif) === norm(n.motif) && jour(d.created_at) === jour(n.created_at));
+    if (deja) res.push({ cle: `doublon-demande:${n.id}`, message: `Cette demande de ${nomDe(n.membre_id)} est déjà enregistrée (${deja.statut === 'acceptee' ? 'acceptée' : deja.statut === 'refusee' ? 'refusée' : 'en attente'}).` });
+  }
+  for (const n of nouvelles(avant.appels, apres.appels)) {
+    const deja = (avant.appels ?? []).find((a) => !a.annulee && a.date === n.date && norm(a.motif) === norm(n.motif));
+    if (deja && !n.annulee) res.push({ cle: `doublon-appel:${n.id}`, message: `L’appel « ${deja.motif} » est déjà lancé aujourd’hui (${deja.montant} FCFA par personne).` });
+  }
+  for (const n of nouvelles(avant.caisse, apres.caisse)) {
+    if (n.annulee || n.appel_id) continue; // les versements d'un appel : une seule fois par personne (règle de la caisse)
+    const deja = (avant.caisse ?? []).find((m) => !m.annulee && !m.appel_id && m.sens === n.sens && m.montant === n.montant && (m.membre_id ?? null) === (n.membre_id ?? null) && norm(m.motif) === norm(n.motif) && jour(m.date_paiement) === jour(n.date_paiement));
+    if (deja) res.push({ cle: `doublon-caisse:${n.id}`, message: `${n.sens === 'sortie' ? 'Cette dépense' : 'Cette entrée'} est déjà notée aujourd’hui (${n.montant} FCFA, « ${deja.motif} »). Si c’en est vraiment une deuxième, précise-le dans le motif.` });
+  }
+  for (const n of nouvelles(avant.tours, apres.tours)) {
+    if (n.statut === 'annule') continue;
+    const deja = avant.tours.find((t) => t.statut !== 'annule' && t.date === n.date);
+    if (deja) res.push({ cle: `doublon-tour:${n.id}`, message: `Le tour n°${deja.numero} est déjà programmé le ${deja.date.split('-').reverse().join('/')} (chez ${nomDe(deja.hote_1)} & ${nomDe(deja.hote_2)}).` });
+  }
+  for (const n of nouvelles(avant.annonces, apres.annonces)) {
+    if (avant.annonces.some((a) => !a.archivee && norm(a.texte) === norm(n.texte))) res.push({ cle: `doublon-annonce:${n.id}`, message: 'Cette annonce est déjà publiée.' });
   }
   return res;
 }

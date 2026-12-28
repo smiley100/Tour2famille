@@ -297,9 +297,12 @@ export const TABLE_KEYS: Record<TableName, string[]> = {
   reglages: ['id'],
 };
 
-/** Une écriture : appliquée tout de suite à l'écran, puis envoyée au serveur (file d'attente hors ligne). */
+/**
+ * Une écriture : appliquée tout de suite à l'écran, puis envoyée au serveur (file d'attente hors ligne).
+ * `attendu` : ce que le téléphone voyait de la ligne (voir concurrence.ts) ; null = elle n'existait pas pour lui.
+ */
 export type Op =
-  | { kind: 'insert'; table: TableName; row: Record<string, unknown> }
-  | { kind: 'update'; table: TableName; key: Record<string, unknown>; patch: Record<string, unknown> }
-  | { kind: 'upsert'; table: TableName; row: Record<string, unknown> }
+  | { kind: 'insert'; table: TableName; row: Record<string, unknown>; attendu?: Record<string, unknown> | null }
+  | { kind: 'update'; table: TableName; key: Record<string, unknown>; patch: Record<string, unknown>; attendu?: Record<string, unknown> | null }
+  | { kind: 'upsert'; table: TableName; row: Record<string, unknown>; attendu?: Record<string, unknown> | null }
   | { kind: 'rpc'; fn: 'commencer_seance' | 'terminer_tour'; args: { p_tour: string } };

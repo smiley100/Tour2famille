@@ -20,6 +20,7 @@ beforeAll(() => {
 function fauxServeur(depart: Data) {
   let donnees = depart;
   const enAttente: (() => void)[] = [];
+  const recus: Op[] = [];
   const b: Backend = {
     mode: 'sheets',
     // la réponse est celle du moment où la demande part ; elle n'arrive que quand on la libère
@@ -29,13 +30,14 @@ function fauxServeur(depart: Data) {
     },
     run: async () => {},
     runBatch: async (ops: Op[]) => {
+      recus.push(...structuredClone(ops));
       for (const op of ops) donnees = applyOp(donnees, op, { compteId: 'c-tres', now: new Date().toISOString() });
       return ops.map(() => null);
     },
     subscribe: () => () => {},
     loadJournal: async () => [],
   };
-  return { b, liberer: () => enAttente.splice(0).forEach((f) => f()), donnees: () => donnees };
+  return { b, liberer: () => enAttente.splice(0).forEach((f) => f()), donnees: () => donnees, recus };
 }
 
 const pause = (ms = 0) => new Promise((r) => setTimeout(r, ms));
@@ -81,5 +83,14 @@ describe('la file d’envoi : une écriture acceptée reste à l’écran', () =
     expect(getState().data.appels.map((a) => a.id)).toEqual(['ap']);
     expect(getState().data.caisse.map((x) => x.id)).toEqual(['v']);
     expect(getState().data).toEqual({ ...EMPTY_DATA, ...s.donnees() });
+
+    // chaque modification part avec ce que l'écran montrait (deux du bureau en même temps : voir concurrence.ts)
+    expect(mutate({ kind: 'update', table: 'appels', key: { id: 'ap' }, patch: { dispensees: ['b'] } })).toBe(true);
+    await pause();
+    expect(s.recus.at(-1)).toMatchObject({ kind: 'update', table: 'appels', attendu: { dispensees: [], annulee: false } });
+    // deux gestes de suite : le second part avec ce que l'écran montrait après le premier
+    expect(mutate([{ kind: 'update', table: 'appels', key: { id: 'ap' }, patch: { dispensees: [] } }, { kind: 'update', table: 'appels', key: { id: 'ap' }, patch: { dispensees: ['b'] } }])).toBe(true);
+    await pause();
+    expect(s.recus.slice(-2).map((o) => (o as unknown as { attendu: { dispensees: string[] } }).attendu.dispensees)).toEqual([['b'], []]);
   });
 });

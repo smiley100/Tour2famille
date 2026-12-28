@@ -54,13 +54,13 @@ test.beforeAll(async () => {
   await ecrire([{ kind: 'rpc', fn: 'commencer_seance', args: { p_tour: 'kas-t3' } }]);
 });
 
-async function tresoriere(page: Page) {
+async function tresoriere(page: Page, qui = TRES) {
   await ouvrirLienFamille(page);
   await page.getByRole('button', { name: 'Je regarde seulement' }).click();
   await page.getByRole('button', { name: 'Famille', exact: true }).click();
   await page.getByRole('button', { name: /Je fais partie du bureau/ }).click();
-  await panneau(page).getByPlaceholder('77 123 45 67').fill(TRES.tel);
-  await panneau(page).locator('input[type=password]').first().fill(TRES.pin);
+  await panneau(page).getByPlaceholder('77 123 45 67').fill(qui.tel);
+  await panneau(page).locator('input[type=password]').first().fill(qui.pin);
   await panneau(page).getByRole('button', { name: 'Me connecter' }).click();
   await expect(page.getByRole('button', { name: "Quitter l'espace bureau" })).toBeVisible();
 }
@@ -237,4 +237,59 @@ test('caisse de la famille : appel à cotiser, versements, dispense, dépense li
   await expect(autre.getByRole('button', { name: 'Noter les versements ▾' })).toHaveCount(0);
   await garde2.verifier();
   await autre.close();
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Deux trésorières (la titulaire et l'adjointe), chacune sur son téléphone, sur la même séance, au même moment.
+// (Toutes les situations à deux, sans navigateur : src/server/concurrence.test.ts.)
+
+/** L'autre trésorière : celle du test du bureau si elle existe (Fatou Sarr), sinon on en inscrit une. */
+async function autreTresoriere() {
+  const fatou = d().comptes.find((c) => c.poste === 'tresorerie' && c.poste_valide && c.telephone?.replace(/\D/g, '').endsWith('771000003'));
+  if (fatou) return { tel: '771000003', pin: '1357' };
+  const qui = { tel: '773000002', pin: '4826' };
+  if (!d().comptes.some((c) => c.telephone?.replace(/\D/g, '').endsWith(qui.tel))) {
+    const ins = await post({ action: 'inscription', membre_id: id('Kas Cira'), telephone: qui.tel, pin: qui.pin, poste_demande: 'tresorerie' });
+    expect(ins.ok, JSON.stringify(ins)).toBe(true);
+    const rang = d().comptes.some((c) => c.poste === 'tresorerie' && c.poste_valide && c.rang === 'titulaire') ? 'adjoint' : 'titulaire';
+    await ecrire([{ kind: 'update', table: 'comptes', key: { id: ins.compteId }, patch: { poste: 'tresorerie', poste_valide: true, rang } }]);
+  }
+  return qui;
+}
+
+test('deux trésorières notent la même cotisation en même temps : la seconde est prévenue, rien n’est écrasé ni compté deux fois', async ({ browser }) => {
+  const autre = await autreTresoriere();
+  const A = await browser.newPage();
+  const B = await browser.newPage();
+  const gardeA = surveiller(A);
+  await tresoriere(A);
+  await tresoriere(B, autre);
+  // les deux téléphones montrent la même séance, Kas Fifi et Kas Gaby n'ont pas encore cotisé
+  for (const p of [A, B]) {
+    await p.goto('./#/seance/kas-t3');
+    for (const n of ['Kas Fifi', 'Kas Gaby']) await expect(ligne(p, n).getByRole('button', { name: /a cotisé en espèces/ })).toBeVisible();
+  }
+  const cot = (nom: string) => d().cotisations.filter((c) => c.tour_id === 'kas-t3' && c.membre_id === id(nom));
+
+  // 1. des gestes différents : A note « espèces », B (pas encore à jour) note « mobile money »
+  await ligne(A, 'Kas Gaby').getByRole('button', { name: /a cotisé en espèces/ }).click();
+  await expect.poll(() => cot('Kas Gaby').map((c) => [c.payee, c.moyen])).toEqual([[true, 'especes']]);
+  await ligne(B, 'Kas Gaby').getByRole('button', { name: /par mobile money/ }).click();
+  await expect(B.getByText(/La cotisation de Kas Gaby est déjà notée : .* en espèces, par Kas Ela/).first()).toBeVisible();
+  // rien n'est écrasé : toujours en espèces, une seule ligne ; et l'écran de B montre ce qui est vraiment noté
+  expect(cot('Kas Gaby').map((c) => c.moyen)).toEqual(['especes']);
+  await expect(ligne(B, 'Kas Gaby').getByRole('button', { name: /💵 A cotisé ✓/ })).toBeVisible();
+
+  // 2. le même geste : les deux notent « espèces » pour Kas Fifi. B est prévenue que c'est déjà fait
+  //    (et à quelle heure de paiement) ; une seule cotisation, en espèces, à l'heure notée par A
+  await ligne(A, 'Kas Fifi').getByRole('button', { name: /a cotisé en espèces/ }).click();
+  await expect.poll(() => cot('Kas Fifi').length).toBe(1);
+  const heureA = cot('Kas Fifi')[0].date_paiement;
+  await ligne(B, 'Kas Fifi').getByRole('button', { name: /a cotisé en espèces/ }).click();
+  await expect(B.getByText(/La cotisation de Kas Fifi est déjà notée : .* en espèces, par Kas Ela/).first()).toBeVisible();
+  await expect(ligne(B, 'Kas Fifi').getByRole('button', { name: /💵 A cotisé ✓/ })).toBeVisible();
+  expect(cot('Kas Fifi').map((c) => [c.moyen, c.date_paiement])).toEqual([['especes', heureA]]);
+  await gardeA.verifier();
+  await A.close();
+  await B.close();
 });

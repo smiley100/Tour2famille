@@ -169,8 +169,13 @@ export function syncAmendeRetard(data: Data, tourId: string, membreId: string, c
     if (existing.montant === montant && existing.motif === motif) return data;
     amendes[idx] = { ...existing, montant, motif };
   } else {
+    // le même identifiant sur le téléphone et sur le serveur (chacun la calcule de son côté) : on peut la régler
+    // tout de suite après l'avoir vue apparaître, sans attendre le rechargement
+    const deja = data.amendes.filter((x) => x.tour_id === tourId && x.membre_id === membreId && x.type === 'retard').length;
+    let id = `retard-${tourId}-${membreId}-${deja + 1}`;
+    if (data.amendes.some((x) => x.id === id)) id = uuid();
     const a: Amende = {
-      id: uuid(),
+      id,
       membre_id: membreId,
       tour_id: tourId,
       type: 'retard',

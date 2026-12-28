@@ -168,7 +168,7 @@ export function nettoyerOp(op: unknown): Op | string {
     if (typeof row === 'string') return row;
     if (table === 'reglages') row.id = 1;
     if (cles.some((k) => row[k] === null || row[k] === undefined || row[k] === '')) return 'Identifiant manquant.';
-    return { kind: o.kind, table, row };
+    return avecAttenduNettoye({ kind: o.kind, table, row }, o.attendu);
   }
   if (o.kind === 'update') {
     const key = o.key as Row | undefined;
@@ -178,9 +178,24 @@ export function nettoyerOp(op: unknown): Op | string {
     for (const k of cles) delete patch[k];
     const k2: Row = {};
     for (const k of cles) k2[k] = table === 'reglages' ? 1 : key[k];
-    return { kind: 'update', table, key: k2, patch };
+    return avecAttenduNettoye({ kind: 'update', table, key: k2, patch }, o.attendu);
   }
   return 'Écriture invalide.';
+}
+
+/** « Ce que le téléphone voyait » : seulement des colonnes connues, aux mêmes types que le classeur (sans les refuser). */
+function avecAttenduNettoye(op: Op, brut: unknown): Op {
+  if (op.kind === 'rpc' || brut === undefined) return op;
+  if (brut === null) return { ...op, attendu: null };
+  if (typeof brut !== 'object' || Array.isArray(brut)) return op;
+  const cols = new Map(SCHEMA[op.table]);
+  const attendu: Row = {};
+  for (const [k, v] of Object.entries(brut as Row)) {
+    if (k === '_dernier') attendu[k] = typeof v === 'string' ? v : null;
+    const t = cols.get(k);
+    if (t) attendu[k] = convertir(v, t);
+  }
+  return { ...op, attendu };
 }
 
 /** Réglages lus dans la feuille, avec les valeurs par défaut du cahier des charges. Les montants vides restent « à fixer ». */
