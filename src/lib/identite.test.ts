@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { choisirNom, identite, nomApresConnexion } from './identite';
 import { conflitInteret, droits, peutEcrire } from './perms';
 import { cassePar } from './coherence';
+import { telephoneMembre } from './rules';
 import { applyOp } from '../data/apply';
 import { EMPTY_DATA, type Compte, type Data, type Membre, type Op } from './types';
 
@@ -152,5 +153,29 @@ describe('le bureau : une responsable est une personne de la liste, présente', 
 
   it('on ne relie pas un compte à une personne qui ne fait plus partie de la famille', () => {
     expect(choisirNom(data, 'seule', 'partie')).toMatchObject({ action: 'refus' });
+  });
+});
+
+describe('le numéro de téléphone', () => {
+  const d0: Data = {
+    ...EMPTY_DATA,
+    membres: [{ ...m('awa', 'Awa'), telephone: '77 000 00 01' }, { ...m('fatou', 'Fatou'), telephone: null }, { ...m('khady', 'Khady'), telephone: '77 000 00 03' }],
+    comptes: [c('c-awa', 'Awa', 'awa', { telephone: '78 111 11 11', poste: 'tresorerie', poste_valide: true, rang: 'titulaire' }), c('c-fatou', 'Fatou', 'fatou', { telephone: '76 222 22 22' })],
+  };
+  it("au bureau : le numéro de l'inscription passe avant celui de la liste ; sinon, celui de la liste", () => {
+    expect(telephoneMembre(d0, d0.membres[0])).toEqual({ numero: '78 111 11 11', duBureau: true });
+    expect(telephoneMembre(d0, d0.membres[1])).toEqual({ numero: '76 222 22 22', duBureau: true }); // rien dans la liste : celui du bureau
+    expect(telephoneMembre(d0, d0.membres[2])).toEqual({ numero: '77 000 00 03', duBureau: false });
+  });
+  it('une membre du bureau ne change pas elle-même le numéro de son compte (ni son nom, ni ses droits) ; l’administratrice oui', () => {
+    const awa = d0.comptes[0];
+    const refuse = (patch: Record<string, unknown>) => peutEcrire(awa, { kind: 'update', table: 'comptes', key: { id: 'c-awa' }, patch });
+    expect(refuse({ telephone: '70 999 99 99' })).toMatch(/administratrice/);
+    expect(refuse({ nom: 'Autre' })).toMatch(/administratrice/);
+    expect(refuse({ est_admin: true })).toMatch(/administratrice/);
+    expect(refuse({ poste_demande: 'ambiance' })).toBeNull(); // demander un poste : oui
+    expect(peutEcrire(awa, { kind: 'insert', table: 'comptes', row: { id: 'c-awa', nom: 'x' } })).toMatch(/administratrice/);
+    const admin = c('c-admin', 'Admin', null, { est_admin: true });
+    expect(peutEcrire(admin, { kind: 'update', table: 'comptes', key: { id: 'c-awa' }, patch: { telephone: '70 999 99 99' } })).toBeNull();
   });
 });

@@ -57,10 +57,10 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
     case 'comptes': {
       const row = op.kind === 'update' ? { ...op.patch, id: op.key.id } : op.row;
       if (row.id !== c.id) return "Seule l'administratrice peut modifier les comptes des autres.";
-      if ('poste' in row || 'poste_valide' in row || 'est_admin' in row || 'rang' in row) {
-        if (op.kind !== 'insert' || row.poste || row.poste_valide || row.est_admin || row.rang)
-          return "Seule l'administratrice valide les postes du bureau.";
-      }
+      if ('poste' in row || 'poste_valide' in row || 'est_admin' in row || 'rang' in row) return "Seule l'administratrice valide les postes du bureau.";
+      // sur son propre compte : seulement demander un poste et relier son nom (le numéro est celui de l'inscription)
+      if (op.kind !== 'update' || Object.keys(op.patch).some((k) => k !== 'poste_demande' && k !== 'membre_id'))
+        return 'Seule l’administratrice peut modifier ce compte (ton numéro est celui de ton inscription).';
       return null;
     }
     case 'tours': {

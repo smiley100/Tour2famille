@@ -16,7 +16,7 @@ import { ecrireReglageOuverture, lireReglageOuverture, type ReglageOuverture } f
 import { toast } from '../data/toast';
 import { aujourdhui, couleurAleatoire, dateCourte, dateHeure, telLien, uuid } from '../lib/format';
 import { classeur, telecharger, xlsx } from '../lib/export';
-import { toursActifs, trierMembres } from '../lib/rules';
+import { telephoneMembre, toursActifs, trierMembres } from '../lib/rules';
 import { POSTES, POSTE_LABEL, RANGS, posteComplet, rangLabel, type Compte, type JournalEntry, type Membre, type Poste, type Rang } from '../lib/types';
 
 export function Famille() {
@@ -61,18 +61,20 @@ export function Famille() {
           <div className="liste">
             {actives.length > 8 && <input className="input" placeholder="🔍 Chercher un nom" value={q} onChange={(e) => setQ(e.target.value)} />}
             {q && trouvees.length === 0 && <p className="texte-doux petit">Personne ne s'appelle comme ça dans la liste.</p>}
-            <ListeCourte limite={q ? 50 : 8} quoi="membres">{trouvees.map((m) => (
+            <ListeCourte limite={q ? 50 : 8} quoi="membres">{trouvees.map((m) => {
+              const tel = telephoneMembre(data, m).numero;
+              return (
               <div className="ligne" key={m.id}>
                 <Avatar membre={m} taille={42} />
                 <div className="corps">
                   <div className="nom ellipsis">{m.nom}</div>
                   <div className="detail">
-                    {m.telephone ?? 'pas de numéro'}
+                    {tel ?? 'pas de numéro'}
                     {relie(m.id) ? ' · a un compte ✓' : ''}
                   </div>
                 </div>
-                {m.telephone && !droits.secretariat && (
-                  <a className="btn btn-appel btn-petit" href={telLien(m.telephone)} aria-label={`Appeler ${m.nom}`}>
+                {tel && !droits.secretariat && (
+                  <a className="btn btn-appel btn-petit" href={telLien(tel)} aria-label={`Appeler ${m.nom}`}>
                     📞
                   </a>
                 )}
@@ -82,7 +84,8 @@ export function Famille() {
                   </button>
                 )}
               </div>
-            ))}</ListeCourte>
+              );
+            })}</ListeCourte>
           </div>
           {anciennes.length > 0 && (
             <>
@@ -681,6 +684,8 @@ function MembreSheet({ ouvert, onFermer, membre }: { ouvert: boolean; onFermer: 
   const [entree, setEntree] = useState('');
   const [init, setInit] = useState<string | null>(null);
   const cle = ouvert ? (membre?.id ?? 'nouveau') : null;
+  const telMembre = membre ? telephoneMembre(data, membre) : null;
+  const telBureau = telMembre?.duBureau ? telMembre.numero : null;
   // « depuis le début » : avant le premier tour
   const premier = toursActifs(data)[0]?.date;
   const debut = premier && premier < aujourdhui() ? premier : aujourdhui();
@@ -713,9 +718,16 @@ function MembreSheet({ ouvert, onFermer, membre }: { ouvert: boolean; onFermer: 
       <Champ label="Prénom et nom">
         <input className="input" value={nom} onChange={(e) => setNom(e.target.value)} autoFocus={!membre} />
       </Champ>
-      <Champ label="Téléphone (facultatif)">
-        <input className="input" type="tel" inputMode="tel" value={tel} onChange={(e) => setTel(e.target.value)} placeholder="+221 77 123 45 67" />
-      </Champ>
+      {telBureau ? (
+        <Champ label="Téléphone">
+          <div className="input" style={{ opacity: 0.8 }}>{telBureau}</div>
+          <span className="aide">C'est le numéro de son inscription au bureau (celui avec lequel elle se connecte) : c'est lui qui s'affiche.</span>
+        </Champ>
+      ) : (
+        <Champ label="Téléphone (facultatif)">
+          <input className="input" type="tel" inputMode="tel" value={tel} onChange={(e) => setTel(e.target.value)} placeholder="+221 77 123 45 67" />
+        </Champ>
+      )}
       <Champ label="Arrivée dans le tour de famille">
         <div className="choix">
           <button type="button" className={`puce ${entree === debut ? 'active' : ''}`} onClick={() => setEntree(debut)}>

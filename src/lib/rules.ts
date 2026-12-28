@@ -546,6 +546,16 @@ export function tirerBinome(info: InfoCycle, rand: () => number = Math.random): 
   return [a, pick(info.actives, a)];
 }
 
+/**
+ * Le numéro à afficher pour une membre : celui de son inscription au bureau s'il y en a un
+ * (c'est avec lui qu'elle se connecte, il est donc à jour), sinon celui noté dans la liste par le secrétariat.
+ */
+export function telephoneMembre(data: Data, m: Membre): { numero: string | null; duBureau: boolean } {
+  const c = data.comptes.find((x) => x.membre_id === m.id && (x.telephone ?? '').trim());
+  if (c) return { numero: c.telephone!.trim(), duBureau: true };
+  return { numero: m.telephone?.trim() || null, duBureau: false };
+}
+
 export function nomMembre(data: Data, id: string | null | undefined): string {
   if (!id) return '?';
   return data.membres.find((m) => m.id === id)?.nom ?? 'Inconnue';

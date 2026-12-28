@@ -243,6 +243,15 @@ test('l’administratrice : pas de poste validé sans nom relié, pas de départ
   const r2 = await post({ action: 'ecrire', jeton: jetonAdmin, ops: [{ kind: 'update', table: 'membres', key: { id: idDe('Ida Binta') }, patch: { active: false, date_sortie: '2026-12-01' } }] });
   expect(r2.resultats[0]).toMatch(/Ida Binta a un poste au bureau : retire-le d'abord/);
   expect(classeur().data.membres.find((m) => m.nom === 'Ida Binta')!.active).toBe(true);
+  // dans la liste des membres : le numéro d'inscription au bureau d'Ida Binta (rien n'était noté dans la liste)
+  expect(classeur().data.membres.find((m) => m.nom === 'Ida Binta')!.telephone ?? null).toBeNull();
+  const cherche = page.getByPlaceholder('🔍 Chercher un nom'); // (seulement quand la liste est longue)
+  if (await cherche.count()) await cherche.first().fill('Ida Binta');
+  const ligneBinta = page.locator('.ligne').filter({ hasText: 'Ida Binta' }).filter({ hasText: 'a un compte ✓' });
+  await expect(ligneBinta).toContainText('772000001');
+  await ligneBinta.getByRole('button', { name: 'Modifier Ida Binta' }).click();
+  await expect(panneau(page)).toContainText("C'est le numéro de son inscription au bureau");
+  await expect(panneau(page)).toContainText('772000001');
   await garde.verifier();
 });
 
