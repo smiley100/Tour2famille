@@ -1,4 +1,4 @@
-import type { Amende, Comptage, Cotisation, Data, Membre, Moyen, Presence, Reglages, Tour } from './types';
+import type { Amende, Appel, Comptage, Cotisation, Data, Membre, MouvementCaisse, Moyen, Presence, Reglages, Tour } from './types';
 
 export function minutes(hhmm: string | null | undefined): number {
   if (!hhmm) return 0;
@@ -460,11 +460,115 @@ export function amendesDues(data: Data): Amende[] {
     .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// LA CAISSE DE LA FAMILLE
+// Les cotisations d'un tour appartiennent aux hôtes. Les amendes, et ce qui est versé en dehors des tours
+// (appels à cotiser pour remplir la caisse, dons), appartiennent à la caisse. Les dépenses en sortent.
+
+export interface SoldeCaisse {
+  /** Ce qu'il y a dans la caisse. */
+  total: number;
+  especes: number;
+  mobile: number;
+  /** D'où ça vient : amendes réglées, entrées (appels, dons…), moins les dépenses. */
+  amendes: number;
+  entrees: number;
+  sorties: number;
+}
+
+export function soldeCaisse(data: Data): SoldeCaisse {
+  const s: SoldeCaisse = { total: 0, especes: 0, mobile: 0, amendes: 0, entrees: 0, sorties: 0 };
+  const ajouter = (montant: number, moyen: Moyen | null | undefined) => {
+    s.total += montant;
+    if (moyen === 'mobile_money') s.mobile += montant;
+    else s.especes += montant;
+  };
+  for (const a of data.amendes) {
+    if (!a.payee || a.annulee || !a.montant) continue;
+    s.amendes += a.montant;
+    ajouter(a.montant, a.moyen);
+  }
+  for (const m of data.caisse ?? []) {
+    if (m.annulee || !m.montant) continue;
+    if (m.sens === 'entree') {
+      s.entrees += m.montant;
+      ajouter(m.montant, m.moyen);
+    } else {
+      s.sorties += m.montant;
+      ajouter(-m.montant, m.moyen);
+    }
+  }
+  return s;
+}
+
+/** Les mouvements de la caisse, du plus récent au plus ancien (amendes réglées comprises), pour l'historique. */
+export interface LigneCaisse {
+  id: string;
+  jour: string;
+  montant: number; // négatif pour une dépense
+  moyen: Moyen;
+  libelle: string;
+  membre_id: string | null;
+  mouvement?: MouvementCaisse;
+  amende?: Amende;
+}
+
+export function historiqueCaisse(data: Data): LigneCaisse[] {
+  const res: LigneCaisse[] = [];
+  for (const a of data.amendes) {
+    if (!a.payee || a.annulee || !a.montant) continue;
+    res.push({ id: 'a:' + a.id, jour: a.date_paiement ?? '', montant: a.montant, moyen: a.moyen === 'mobile_money' ? 'mobile_money' : 'especes', libelle: 'Amende réglée', membre_id: a.membre_id, amende: a });
+  }
+  for (const m of data.caisse ?? []) {
+    const appel = m.appel_id ? (data.appels ?? []).find((x) => x.id === m.appel_id) : undefined;
+    const libelle = m.sens === 'sortie' ? `Dépense : ${m.motif ?? ''}` : appel ? `Appel « ${appel.motif} »` : `Entrée : ${m.motif ?? ''}`;
+    res.push({ id: 'c:' + m.id, jour: m.date_paiement ?? '', montant: m.sens === 'sortie' ? -m.montant : m.montant, moyen: m.moyen === 'mobile_money' ? 'mobile_money' : 'especes', libelle, membre_id: m.membre_id, mouvement: m });
+  }
+  return res.sort((a, b) => (a.jour < b.jour ? 1 : a.jour > b.jour ? -1 : 0));
+}
+
+/** Celles qui doivent verser pour un appel : les membres de la famille à la date de l'appel, sauf les dispensées. */
+export function concerneesParAppel(data: Data, appel: Appel): Membre[] {
+  return trierMembres(data.membres.filter((m) => membreALaDate(m, appel.date) && !(appel.dispensees ?? []).includes(m.id)));
+}
+
+/** Son versement pour cet appel (non annulé), s'il existe. */
+export function versementAppel(data: Data, appelId: string, membreId: string): MouvementCaisse | undefined {
+  return (data.caisse ?? []).find((m) => m.sens === 'entree' && m.appel_id === appelId && m.membre_id === membreId && !m.annulee);
+}
+
+export interface SuiviAppel {
+  concernees: Membre[];
+  versees: Membre[];
+  restantes: Membre[];
+  dispensees: Membre[];
+  recu: number;
+  attendu: number;
+}
+
+export function suiviAppel(data: Data, appel: Appel): SuiviAppel {
+  const concernees = concerneesParAppel(data, appel);
+  const versees = concernees.filter((m) => versementAppel(data, appel.id, m.id));
+  const restantes = appel.annulee ? [] : concernees.filter((m) => !versementAppel(data, appel.id, m.id));
+  const dispensees = trierMembres(data.membres.filter((m) => (appel.dispensees ?? []).includes(m.id)));
+  return { concernees, versees, restantes, dispensees, recu: versees.length * appel.montant, attendu: concernees.length * appel.montant };
+}
+
+/** Les appels auxquels elle n'a pas encore répondu. */
+export function appelsDus(data: Data, membreId: string): Appel[] {
+  const m = data.membres.find((x) => x.id === membreId);
+  if (!m) return [];
+  return (data.appels ?? [])
+    .filter((a) => !a.annulee && membreALaDate(m, a.date) && !(a.dispensees ?? []).includes(m.id) && !versementAppel(data, a.id, m.id))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
 export interface Solde {
   du: number;
   paye: number;
   amendesDues: Amende[];
   cotisationsDues: CotisationDue[];
+  appelsDus: Appel[];
   aFixer: number; // éléments dus dont le montant n'est pas encore fixé
 }
 
@@ -475,14 +579,17 @@ export function soldeMembre(data: Data, membreId: string, cotDues = cotisationsD
   let aFixer = 0;
   for (const a of am) a.montant === null ? aFixer++ : (du += a.montant);
   for (const c of cot) c.montant === null ? aFixer++ : (du += c.montant);
+  const appels = appelsDus(data, membreId);
+  for (const a of appels) du += a.montant;
   let paye = 0;
+  for (const x of data.caisse ?? []) if (x.sens === 'entree' && x.membre_id === membreId && !x.annulee) paye += x.montant;
   for (const a of data.amendes) if (a.membre_id === membreId && a.payee && !a.annulee) paye += a.montant ?? 0;
   for (const c of data.cotisations) {
     if (c.membre_id !== membreId || !c.payee) continue;
     const t = data.tours.find((x) => x.id === c.tour_id);
     paye += c.montant ?? montantCotisation(data, t) ?? 0;
   }
-  return { du, paye, amendesDues: am, cotisationsDues: cot, aFixer };
+  return { du, paye, amendesDues: am, cotisationsDues: cot, appelsDus: appels, aFixer };
 }
 
 export function prochainTour(data: Data): Tour | null {
@@ -593,13 +700,16 @@ export interface AttenduSeance {
   rattrapages: (Cotisation & { versementsDuJour: { jour: string; montant: number; moyen: Moyen; pour: string[] }[] })[];
   rattrapagesEspeces: number;
   rattrapagesMobile: number;
+  /** Versé à la caisse de la famille en dehors des tours (appels à cotiser, dons) depuis la séance précédente. */
+  caisseEspeces: number;
+  caisseMobile: number;
   /** Chaque versement compté à cette séance. */
   detail: Encaissement[];
 }
 
 /** Un mouvement d'argent reçu par la caisse : une cotisation (ou son complément), ou une amende réglée. */
 export interface Encaissement {
-  quoi: 'cotisation' | 'amende';
+  quoi: 'cotisation' | 'amende' | 'caisse';
   /** Le tour de la cotisation, ou de l'amende (null : amende sans tour). */
   tour_id: string | null;
   membre_id: string;
@@ -610,6 +720,7 @@ export interface Encaissement {
   pour: string[];
   cotisation?: Cotisation;
   amende?: Amende;
+  mouvement?: MouvementCaisse;
 }
 
 /** Tout l'argent reçu, versement par versement (une cotisation complétée plus tard compte deux versements). */
@@ -629,6 +740,11 @@ export function encaissements(data: Data): Encaissement[] {
   for (const a of data.amendes) {
     if (!a.payee || a.annulee || !a.montant) continue;
     res.push({ quoi: 'amende', tour_id: a.tour_id, membre_id: a.membre_id, jour: (a.date_paiement ?? '').slice(0, 10), montant: a.montant, moyen: a.moyen === 'mobile_money' ? 'mobile_money' : 'especes', pour: [], amende: a });
+  }
+  // ce qui est versé à la caisse en dehors des tours (appels, dons) : dans la main de la trésorière, compté aussi
+  for (const m of data.caisse ?? []) {
+    if (m.sens !== 'entree' || m.annulee || !m.montant) continue;
+    res.push({ quoi: 'caisse', tour_id: null, membre_id: m.membre_id ?? '', jour: (m.date_paiement ?? '').slice(0, 10), montant: m.montant, moyen: m.moyen === 'mobile_money' ? 'mobile_money' : 'especes', pour: [], mouvement: m });
   }
   return res;
 }
@@ -661,6 +777,7 @@ export function attenduSeance(data: Data, tour: Tour): AttenduSeance {
   const cot = tout.filter((e) => e.quoi === 'cotisation' && e.tour_id === tour.id);
   const autres = tout.filter((e) => e.quoi === 'cotisation' && e.tour_id !== tour.id);
   const am = tout.filter((e) => e.quoi === 'amende');
+  const cai = tout.filter((e) => e.quoi === 'caisse');
   const parCotisation = new Map<string, AttenduSeance['rattrapages'][number]>();
   for (const e of autres) {
     const k = e.cotisation!.tour_id + '/' + e.membre_id;
@@ -682,6 +799,8 @@ export function attenduSeance(data: Data, tour: Tour): AttenduSeance {
     rattrapages: [...parCotisation.values()],
     rattrapagesEspeces: somme(autres.filter((e) => !mobile(e))),
     rattrapagesMobile: somme(autres.filter(mobile)),
+    caisseEspeces: somme(cai.filter((e) => !mobile(e))),
+    caisseMobile: somme(cai.filter(mobile)),
     detail: tout,
   };
 }

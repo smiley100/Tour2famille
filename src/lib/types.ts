@@ -200,6 +200,45 @@ export interface Comptage {
   created_at: string;
 }
 
+/**
+ * La caisse de la famille : un mouvement d'argent qui n'est ni une cotisation de tour (elles vont aux hôtes) ni une amende.
+ * Entrée : versement pour un appel à cotiser, don, autre rentrée. Sortie : une dépense faite avec l'argent de la caisse.
+ * Rien ne s'efface : une erreur s'annule (avec le motif) et on refait le bon mouvement.
+ */
+export interface MouvementCaisse {
+  id: string;
+  sens: 'entree' | 'sortie';
+  montant: number;
+  motif: string | null;
+  /** Qui a versé (entrée) ou qui a reçu l'argent (sortie) ; facultatif pour une sortie. */
+  membre_id: string | null;
+  /** L'appel à cotiser auquel ce versement répond. */
+  appel_id: string | null;
+  moyen: Moyen | null;
+  /** Le moment où l'argent est entré ou sorti. */
+  date_paiement: string | null;
+  annulee: boolean;
+  motif_annulation: string | null;
+  saisie_par: string | null;
+  created_at: string;
+}
+
+/** « On demande à tout le monde de cotiser X pour la caisse » : chaque membre de la famille à cette date doit le montant. */
+export interface Appel {
+  id: string;
+  motif: string;
+  /** Par personne. */
+  montant: number;
+  /** Concerne les membres de la famille à cette date. */
+  date: string;
+  /** Celles qui en sont dispensées (décision de la trésorerie). */
+  dispensees: string[];
+  annulee: boolean;
+  motif_annulation: string | null;
+  saisie_par: string | null;
+  created_at: string;
+}
+
 export interface Data {
   membres: Membre[];
   comptes: Compte[];
@@ -210,6 +249,8 @@ export interface Data {
   demandes: Demande[];
   annonces: Annonce[];
   comptages: Comptage[];
+  caisse: MouvementCaisse[];
+  appels: Appel[];
   reglages: Reglages;
 }
 
@@ -235,6 +276,8 @@ export const EMPTY_DATA: Data = {
   demandes: [],
   annonces: [],
   comptages: [],
+  caisse: [],
+  appels: [],
   reglages: DEFAULT_REGLAGES,
 };
 
@@ -249,6 +292,8 @@ export const TABLE_KEYS: Record<TableName, string[]> = {
   demandes: ['id'],
   annonces: ['id'],
   comptages: ['id'],
+  caisse: ['id'],
+  appels: ['id'],
   reglages: ['id'],
 };
 

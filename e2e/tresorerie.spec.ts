@@ -156,3 +156,85 @@ test("la cotisation d'une personne arrivée après le tour est refusée par le s
   const r = await post({ action: 'ecrire', jeton: jetonAdmin, ops: [{ kind: 'upsert', table: 'cotisations', row: { tour_id: 'kas-t2', membre_id: 'kas-gaby', montant: 2500, payee: true, moyen: 'especes', date_paiement: '2026-12-01T12:00:00.000Z' } }] });
   expect(r.resultats[0]).toMatch(/ne faisait pas partie de la famille le jour du tour/);
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// La caisse de la famille : les amendes et ce qui est versé en dehors des tours y restent ; tout le monde voit le solde.
+const montantAffiche = async (page: Page) => Number(((await page.getByTestId('solde-caisse').textContent()) ?? '').replace(/\D/g, ''));
+const caisse = () => (classeur().data as any).caisse as any[];
+const appels = () => (classeur().data as any).appels as any[];
+
+test('caisse de la famille : appel à cotiser, versements, dispense, dépense limitée au solde ; tout le monde voit le solde', async ({ page, browser }) => {
+  const garde = surveiller(page);
+  await tresoriere(page);
+  await page.goto('./#/caisse/caisse');
+  const s0 = await montantAffiche(page);
+
+  // 1. l'appel à cotiser
+  await page.getByRole('button', { name: '📣 Appel à cotiser' }).click();
+  await panneau(page).getByPlaceholder(/cadeau de mariage/).fill('Cadeau e2e');
+  await panneau(page).getByRole('textbox').nth(1).fill('1000');
+  await panneau(page).getByRole('button', { name: 'Lancer l’appel' }).click();
+  await expect.poll(() => appels()?.find((a) => a.motif === 'Cadeau e2e')?.montant).toBe(1000);
+  const ap = appels().find((a) => a.motif === 'Cadeau e2e');
+  const carte = page.getByTestId(`appel-${ap.id}`);
+  await expect(carte).toContainText('En cours');
+
+  // 2. deux versements, un en espèces, un par mobile money
+  await carte.getByRole('button', { name: 'Noter les versements ▾' }).click();
+  await carte.getByRole('button', { name: 'Kas Ada a versé en espèces' }).click();
+  await carte.getByRole('button', { name: 'Kas Bea a versé par mobile money' }).click();
+  const versements = () => caisse().filter((x) => x.appel_id === ap.id && !x.annulee);
+  await expect.poll(() => versements().map((x) => [x.membre_id, x.montant, x.moyen]).sort()).toEqual([
+    [id('Kas Ada'), 1000, 'especes'],
+    [id('Kas Bea'), 1000, 'mobile_money'],
+  ]);
+  await expect(page.getByTestId('solde-caisse')).toHaveText(new RegExp(String(s0 + 2000).replace(/\B(?=(\d{3})+(?!\d))/g, '\\s')));
+  await expect(carte.getByTestId(`appel-ligne-${id('Kas Ada')}`)).toContainText('A versé ✓');
+
+  // 3. dispenser Kas Cira : oui ; se dispenser soi-même (la trésorière est Kas Ela) : refusé, rien n'est écrit
+  await carte.getByRole('button', { name: 'Dispenser Kas Cira' }).click();
+  await expect.poll(() => appels().find((a) => a.id === ap.id).dispensees).toEqual([id('Kas Cira')]);
+  await carte.getByRole('button', { name: 'Dispenser Kas Ela' }).click();
+  await expect(page.getByText(/te dispenser toi-même/)).toBeVisible();
+  expect(appels().find((a) => a.id === ap.id).dispensees).toEqual([id('Kas Cira')]);
+
+  // 4. une dépense plus grande que la caisse : le bouton reste grisé, et le serveur refuse aussi
+  const s1 = s0 + 2000;
+  await page.getByRole('button', { name: '− Dépense' }).click();
+  await panneau(page).getByPlaceholder(/cadeau de mariage de Mariama/).fill('Cadeau acheté');
+  await panneau(page).getByRole('textbox').nth(1).fill(String(s1 + 1));
+  await expect(panneau(page).getByText(/La caisse n’a que/)).toBeVisible();
+  await expect(panneau(page).getByRole('button', { name: 'Enregistrer la dépense' })).toBeDisabled();
+  const jetonTres = (await post({ action: 'connexion', telephone: TRES.tel, pin: TRES.pin })).jeton;
+  const refus = await post({ action: 'ecrire', jeton: jetonTres, ops: [{ kind: 'insert', table: 'caisse', row: { id: 'kas-trop', sens: 'sortie', montant: s1 + 1, motif: 'trop', moyen: 'especes', date_paiement: new Date().toISOString() } }] });
+  expect(refus.resultats[0]).toMatch(/n’a que/);
+  // une dépense possible
+  await panneau(page).getByRole('textbox').nth(1).fill('1500');
+  await panneau(page).getByRole('button', { name: 'Enregistrer la dépense' }).click();
+  await expect.poll(() => caisse().find((x) => x.sens === 'sortie' && x.motif === 'Cadeau acheté')?.montant).toBe(1500);
+  await expect.poll(() => montantAffiche(page)).toBe(s1 - 1500);
+
+  // 5. annuler la dépense (avec le motif) : l'argent revient ; elle reste visible, barrée « Annulé »
+  const ligneDepense = page.locator('.ligne').filter({ hasText: 'Dépense : Cadeau acheté' });
+  await ligneDepense.getByRole('button', { name: 'Annuler…' }).click();
+  await ligneDepense.getByPlaceholder('Pourquoi ? (obligatoire)').fill('Pas acheté finalement');
+  await ligneDepense.getByRole('button', { name: 'Confirmer l’annulation' }).click();
+  await expect.poll(() => caisse().find((x) => x.motif === 'Cadeau acheté')?.annulee).toBe(true);
+  await expect.poll(() => montantAffiche(page)).toBe(s1);
+  await expect(ligneDepense).toContainText('Annulé');
+  await garde.verifier();
+
+  // 6. une personne qui regarde seulement : elle voit le solde (Accueil et Caisse), sans les boutons de la trésorière
+  const autre = await browser.newPage();
+  const garde2 = surveiller(autre);
+  await ouvrirLienFamille(autre);
+  await autre.getByRole('button', { name: 'Je regarde seulement' }).click();
+  await expect(autre.getByRole('button', { name: 'Voir la caisse de la famille' }).first()).toContainText(/Dans la caisse/);
+  await autre.goto('./#/caisse/caisse');
+  await expect.poll(() => montantAffiche(autre)).toBe(s1);
+  await expect(autre.getByTestId(`appel-${ap.id}`)).toContainText('2/');
+  await expect(autre.getByRole('button', { name: '− Dépense' })).toHaveCount(0);
+  await expect(autre.getByRole('button', { name: 'Noter les versements ▾' })).toHaveCount(0);
+  await garde2.verifier();
+  await autre.close();
+});

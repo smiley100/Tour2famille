@@ -348,8 +348,8 @@ describe('la caisse : chaque franc reçu est compté à une séance, une seule',
       expect(compte + enAttente, `graine ${g}`).toBe(total);
       // espèces + mobile = cotisations du tour + dettes réglées + amendes ; et chaque détail tombe juste
       for (const a of parSeance) {
-        expect(a.especes).toBe(a.cotisationsEspeces + a.rattrapagesEspeces + a.amendesEspeces);
-        expect(a.mobile).toBe(a.cotisationsMobile + a.rattrapagesMobile + a.amendesMobile);
+        expect(a.especes).toBe(a.cotisationsEspeces + a.rattrapagesEspeces + a.amendesEspeces + a.caisseEspeces);
+        expect(a.mobile).toBe(a.cotisationsMobile + a.rattrapagesMobile + a.amendesMobile + a.caisseMobile);
         expect(a.amendes).toBe(a.amendesEspeces + a.amendesMobile);
         expect(a.amendesPayees.reduce((s, x) => s + (x.montant ?? 0), 0)).toBe(a.amendes);
         expect(a.rattrapages.flatMap((x) => x.versementsDuJour).reduce((s, v) => s + v.montant, 0)).toBe(a.rattrapagesEspeces + a.rattrapagesMobile);

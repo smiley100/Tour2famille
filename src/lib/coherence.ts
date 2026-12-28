@@ -1,4 +1,4 @@
-import { estHote, membreALaDate } from './rules';
+import { estHote, membreALaDate, soldeCaisse } from './rules';
 import type { Data, Op, StatutTour, Tour } from './types';
 
 /**
@@ -118,6 +118,39 @@ export function problemes(d: Data): Probleme[] {
   // --- Comptages
   for (const c of d.comptages ?? []) if (!tours.has(c.tour_id)) p(`comptage-tour:${c.id}`, 'Un comptage est rattaché à un tour qui n’existe pas.');
 
+  // --- La caisse de la famille
+  const appels = new Map((d.appels ?? []).map((a) => [a.id, a]));
+  for (const a of d.appels ?? []) {
+    if (!String(a.motif ?? '').trim()) p(`appel-motif:${a.id}`, 'Un appel à cotiser doit dire pourquoi (le motif).');
+    if (!(Number.isInteger(a.montant) && a.montant > 0)) p(`appel-montant:${a.id}`, 'Le montant d’un appel à cotiser doit être un nombre entier de FCFA, positif.');
+    if (!DATE.test(a.date ?? '')) p(`appel-date:${a.id}`, 'La date de l’appel à cotiser est invalide.');
+    for (const m of a.dispensees ?? []) if (!membres.has(m)) p(`appel-dispense:${a.id}:${m}`, 'Une personne dispensée de l’appel n’existe pas.');
+  }
+  const versees = new Set<string>();
+  for (const x of d.caisse ?? []) {
+    if (x.sens !== 'entree' && x.sens !== 'sortie') p(`caisse-sens:${x.id}`, 'Un mouvement de la caisse est une entrée ou une sortie.');
+    if (!(Number.isInteger(x.montant) && x.montant > 0)) p(`caisse-montant:${x.id}`, 'Le montant doit être un nombre entier de FCFA, positif.');
+    if (x.moyen !== 'especes' && x.moyen !== 'mobile_money') p(`caisse-moyen:${x.id}`, 'Dis si l’argent est en espèces ou par mobile money.');
+    if (!MOMENT.test(x.date_paiement ?? '')) p(`caisse-date:${x.id}`, 'Un mouvement de la caisse doit avoir sa date.');
+    if (x.membre_id && !membres.has(x.membre_id)) p(`caisse-membre:${x.id}`, 'Ce mouvement de la caisse est noté au nom d’une personne qui n’existe pas.');
+    const appel = x.appel_id ? appels.get(x.appel_id) : undefined;
+    if (x.appel_id && !appel) p(`caisse-appel:${x.id}`, 'Ce versement répond à un appel à cotiser qui n’existe pas.');
+    if (!x.appel_id && !String(x.motif ?? '').trim()) p(`caisse-motif:${x.id}`, x.sens === 'sortie' ? 'Une dépense doit dire à quoi sert l’argent (le motif).' : 'Une entrée doit dire d’où vient l’argent (le motif).');
+    if (appel && x.sens === 'sortie') p(`caisse-appel-sortie:${x.id}`, 'Une dépense ne répond pas à un appel à cotiser.');
+    if (appel && x.sens === 'entree' && !x.annulee) {
+      const m = x.membre_id ? membres.get(x.membre_id) : undefined;
+      if (!m) p(`caisse-appel-qui:${x.id}`, 'Un versement pour un appel à cotiser doit dire qui a versé.');
+      else {
+        if (!membreALaDate(m, appel.date)) p(`caisse-appel-hors:${x.id}`, `${m.nom} ne faisait pas partie de la famille au moment de l’appel « ${appel.motif} ».`);
+        if ((appel.dispensees ?? []).includes(m.id)) p(`caisse-appel-dispense:${appel.id}:${m.id}`, `${m.nom} est dispensée de l’appel « ${appel.motif} » : annule d’abord son versement, ou retire la dispense.`);
+        const k = appel.id + '/' + m.id;
+        if (versees.has(k)) p(`caisse-appel-double:${k}`, `${m.nom} a déjà versé pour l’appel « ${appel.motif} ».`);
+        versees.add(k);
+      }
+      if (x.montant !== appel.montant) p(`caisse-appel-montant:${x.id}`, `L’appel « ${appel.motif} » est de ${appel.montant} FCFA par personne.`);
+    }
+  }
+
   // --- Réglages
   const r = d.reglages;
   if (r.heure_limite <= r.heure_debut) p('reglages-heures', 'L’heure limite doit être après l’heure de début.');
@@ -222,6 +255,35 @@ export function transitionsInterdites(avant: Data, apres: Data, aujourdhui?: str
       if (x.moyen_complement && x.moyen_complement !== 'especes' && x.moyen_complement !== 'mobile_money') res.push({ cle: `cot-moyen:${t.id}`, message: 'Moyen de paiement inconnu.' });
     }
   }
+
+  // --- La caisse de la famille
+  // un mouvement ne se modifie pas : il s'annule (avec le motif), et l'on refait le bon ; une annulation est définitive
+  const caisseAvant = new Map((avant.caisse ?? []).map((x) => [x.id, x]));
+  for (const x of apres.caisse ?? []) {
+    const a = caisseAvant.get(x.id);
+    if (!a) {
+      const appel = x.appel_id ? (apres.appels ?? []).find((y) => y.id === x.appel_id) : undefined;
+      if (appel?.annulee && !x.annulee) res.push({ cle: `caisse-appel-annule:${x.id}`, message: `L’appel « ${appel.motif} » est annulé : on n’y verse plus.` });
+      continue;
+    }
+    const change = (['sens', 'montant', 'motif', 'membre_id', 'appel_id', 'moyen', 'date_paiement'] as const).some((k) => a[k] !== x[k]);
+    if (change) res.push({ cle: `caisse-fige:${x.id}`, message: 'Un mouvement de la caisse ne se modifie pas : annule-le (avec le motif) et refais le bon.' });
+    if (a.annulee && !x.annulee) res.push({ cle: `caisse-desannule:${x.id}`, message: 'Un mouvement annulé le reste : refais-en un nouveau.' });
+    if (!a.annulee && x.annulee && !String(x.motif_annulation ?? '').trim()) res.push({ cle: `caisse-motif-annulation:${x.id}`, message: 'Dis pourquoi tu annules ce mouvement.' });
+  }
+  const appelsAvant = new Map((avant.appels ?? []).map((x) => [x.id, x]));
+  for (const x of apres.appels ?? []) {
+    const a = appelsAvant.get(x.id);
+    if (!a) continue;
+    if (a.montant !== x.montant || a.date !== x.date) res.push({ cle: `appel-fige:${x.id}`, message: 'Le montant et la date d’un appel à cotiser ne changent plus : annule-le et fais-en un nouveau.' });
+    if (a.annulee && !x.annulee) res.push({ cle: `appel-desannule:${x.id}`, message: 'Un appel annulé le reste : fais-en un nouveau.' });
+    if (!a.annulee && x.annulee && !String(x.motif_annulation ?? '').trim()) res.push({ cle: `appel-motif-annulation:${x.id}`, message: 'Dis pourquoi tu annules cet appel.' });
+  }
+  // on ne dépense pas l'argent que la caisse n'a pas
+  const soldeAvant = soldeCaisse(avant).total;
+  const soldeApres = soldeCaisse(apres).total;
+  if (soldeApres < 0 && soldeApres < soldeAvant)
+    res.push({ cle: 'caisse-negative', message: `La caisse de la famille n’a que ${Math.max(0, soldeAvant)} FCFA : cette sortie (ou ce remboursement) la mettrait à ${soldeApres} FCFA.` });
 
   const comptesAvant = new Map(avant.comptes.map((c) => [c.id, c]));
   for (const c of apres.comptes) {

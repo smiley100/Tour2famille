@@ -69,7 +69,7 @@ test('la première personne inscrite devient administratrice et ajoute la famill
   const { page } = tel1;
   await ouvrirLienFamille(page);
   await page.getByRole('button', { name: 'Je regarde seulement' }).click();
-  await page.getByRole('button', { name: 'Famille' }).click();
+  await page.getByRole('button', { name: 'Famille', exact: true }).click();
   await page.getByRole('button', { name: /Je fais partie du bureau/ }).click();
   await panneau(page).getByPlaceholder('Prénom et nom').fill(NOMS[0]);
   await panneau(page).getByPlaceholder('77 123 45 67').fill('77 100 00 01');
@@ -127,7 +127,7 @@ test("une membre demande un poste depuis son téléphone : elle n'a aucun droit 
   await page.getByText('Fatou Sarr').click();
   const oui = page.getByRole('button', { name: /Oui, c.est moi|C'est moi/ });
   if (await oui.count()) await oui.first().click();
-  await page.getByRole('button', { name: 'Famille' }).click();
+  await page.getByRole('button', { name: 'Famille', exact: true }).click();
   await page.getByRole('button', { name: /Je fais partie du bureau/ }).click();
   await panneau(page).getByRole('button', { name: 'Première fois' }).click();
   // son nom n'est jamais choisi d'avance (même si elle l'a touché sur ce téléphone) : elle le choisit

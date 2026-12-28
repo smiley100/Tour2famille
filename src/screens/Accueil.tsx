@@ -5,6 +5,7 @@ import { BandeauInstaller } from '../components/Installer';
 import { Contacts } from '../components/Contacts';
 import { TirageSheet } from './Tirage';
 import { QuiEsTuSheet } from './Bienvenue';
+import { ResumeCaisse } from './CaisseFamille';
 import { binome, useApp } from '../data/hooks';
 import { mutate } from '../data/store';
 import { envoyerPhoto, useMetaPhotos, usePhoto } from '../data/photos';
@@ -70,6 +71,9 @@ export function Accueil() {
 
         {/* 1. Prochain tour */}
         <ProchainTour tour={prochain} onTirage={() => setTirageOuvert(true)} />
+
+        {/* La caisse de la famille : tout le monde voit combien il y a */}
+        <ResumeCaisse />
 
         {/* 2. Annonces : la dernière, en entier */}
         <Bloc
@@ -316,7 +320,8 @@ function MaSituation() {
     const co = solde.cotisationsDues.reduce((s, c) => s + (c.montant ?? 0), 0);
     if (solde.amendesDues.length) parts.push(`${fcfa(am)} d'amendes`);
     if (solde.cotisationsDues.length) parts.push(`${solde.cotisationsDues.length} cotisation${solde.cotisationsDues.length > 1 ? 's' : ''}${co ? ` (${fcfa(co)})` : ''}`);
-    messages.push({ ton: 'doit', texte: `Tu dois ${parts.join(' et ')}.` });
+    for (const a of solde.appelsDus) parts.push(`${fcfa(a.montant)} pour l’appel « ${a.motif} »`);
+    messages.push({ ton: 'doit', texte: `Tu dois ${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' et ' + parts.at(-1) : parts[0]}.` });
   }
   if (messages.length === 0) {
     return (

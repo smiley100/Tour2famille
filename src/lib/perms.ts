@@ -51,6 +51,8 @@ export function peutEcrire(c: Compte | null, op: Op): string | null {
     case 'reglages':
       return d.tresorerie ? null : refus('trésorerie');
     case 'comptages':
+    case 'caisse':
+    case 'appels':
       return d.tresorerie ? null : refus('trésorerie');
     case 'annonces':
       return d.communication ? null : refus('communication');
@@ -96,6 +98,19 @@ export function conflitInteret(data: Data, c: Compte | null, op: Op): string | n
     const touche = op.kind === 'update' ? 'annulee' in op.patch || 'montant' in op.patch : op.row.annulee === true;
     if (moi && cible === moi && touche) return 'Tu ne peux pas annuler ou changer ta propre amende : demande à l’administratrice.';
   }
+  if (op.table === 'caisse') {
+    const x = op.kind === 'update' ? data.caisse.find((y) => y.id === op.key.id) : undefined;
+    const cible = op.kind === 'update' ? x?.membre_id : (op.row.membre_id as string | null);
+    if (moi && cible === moi) {
+      if (op.kind === 'update') return 'Tu ne peux pas annuler un mouvement de la caisse qui te concerne : demande à l’administratrice.';
+      if (op.row.sens === 'sortie') return 'Une dépense de la caisse à ton nom : l’administratrice s’en charge.';
+    }
+  }
+  if (op.table === 'appels' && op.kind === 'update' && 'dispensees' in op.patch && moi) {
+    const avant = data.appels.find((y) => y.id === op.key.id)?.dispensees ?? [];
+    const apres = Array.isArray(op.patch.dispensees) ? (op.patch.dispensees as string[]) : [];
+    if (avant.includes(moi) !== apres.includes(moi)) return 'Tu ne peux pas te dispenser toi-même d’un appel à cotiser : demande à l’administratrice.';
+  }
   if (op.table === 'demandes') {
     const cible = op.kind === 'update' ? ligne('demandes', op.key.id)?.membre_id : (op.row.membre_id as string);
     const decide = op.kind === 'update' ? 'statut' in op.patch : !!op.row.statut && op.row.statut !== 'en_attente';
@@ -119,9 +134,17 @@ export function conflitInteret(data: Data, c: Compte | null, op: Op): string | n
  * sauf par l'administratrice (tout est noté au journal). Ajouter un complément reste possible.
  */
 function paiementVerrouille(data: Data, op: Op): string | null {
-  if (op.kind === 'rpc' || (op.table !== 'amendes' && op.table !== 'cotisations')) return null;
+  if (op.kind === 'rpc' || (op.table !== 'amendes' && op.table !== 'cotisations' && op.table !== 'caisse')) return null;
   const msg = (s: { numero: number; date: string }) =>
     `Ce paiement est déjà dans le comptage de la séance n°${s.numero} (${s.date.split('-').reverse().join('/')}) : seule l’administratrice peut le retirer ou le changer.`;
+  if (op.table === 'caisse') {
+    // une entrée comptée ne s'annule plus (une sortie n'est pas dans le comptage d'une séance)
+    if (op.kind !== 'update') return null;
+    const x = data.caisse.find((y) => y.id === op.key.id);
+    if (!x || x.sens !== 'entree' || x.annulee || !op.patch.annulee) return null;
+    const s = dejaCompte(data, x.date_paiement);
+    return s ? msg(s) : null;
+  }
   if (op.table === 'amendes') {
     if (op.kind !== 'update') return null;
     const a = data.amendes.find((x) => x.id === op.key.id);

@@ -32,6 +32,11 @@ export const SCHEMA: Record<TableName, [string, TypeCol][]> = {
     ['montant_amendes_compte', 'n'], ['commentaire', 's'], ['saisie_par', 's'], ['created_at', 's'],
     ['montant_especes_attendu', 'n'], ['montant_especes_compte', 'n'], ['montant_mobile_attendu', 'n'], ['montant_mobile_compte', 'n'],
   ],
+  caisse: [
+    ['id', 's'], ['sens', 's'], ['montant', 'n'], ['motif', 's'], ['membre_id', 's'], ['appel_id', 's'], ['moyen', 's'], ['date_paiement', 's'],
+    ['annulee', 'b'], ['motif_annulation', 's'], ['saisie_par', 's'], ['created_at', 's'],
+  ],
+  appels: [['id', 's'], ['motif', 's'], ['montant', 'n'], ['date', 's'], ['dispensees', 'j'], ['annulee', 'b'], ['motif_annulation', 's'], ['saisie_par', 's'], ['created_at', 's']],
   reglages: [['id', 'n'], ['heure_debut', 's'], ['heure_limite', 's'], ['amende_retard_1', 'n'], ['amende_retard_2', 'n'], ['montant_cotisation', 'n'], ['amende_absences', 'n']],
 };
 
@@ -45,6 +50,8 @@ const ENUMS: Record<string, (string | null)[]> = {
   'cotisations.moyen': ['especes', 'mobile_money', null],
   'cotisations.moyen_complement': ['especes', 'mobile_money', null],
   'amendes.moyen': ['especes', 'mobile_money', null],
+  'caisse.moyen': ['especes', 'mobile_money', null],
+  'caisse.sens': ['entree', 'sortie'],
   'tours.statut': ['a_venir', 'en_cours', 'termine', 'annule'],
   'amendes.type': ['retard', 'absences', 'autre'],
   'demandes.type': ['permission', 'autre'],
@@ -67,6 +74,8 @@ const OBLIGATOIRES: Partial<Record<TableName, string[]>> = {
   demandes: ['membre_id'],
   annonces: ['texte'],
   comptages: ['tour_id', 'montant_especes_compte', 'montant_mobile_compte'],
+  caisse: ['sens', 'montant', 'moyen', 'date_paiement'],
+  appels: ['motif', 'montant', 'date'],
 };
 
 type Row = Record<string, unknown>;

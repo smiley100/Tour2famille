@@ -125,6 +125,17 @@ export function classeur(data: Data, journal: JournalEntry[]): Sheet[] {
         }),
       ],
     },
+    {
+      name: 'Caisse de la famille',
+      rows: [
+        ['Date', 'Entrée / sortie', 'Montant', 'Motif', 'Membre', 'Appel', 'Moyen', 'Annulé', "Motif d'annulation"],
+        ...(data.caisse ?? []).map((x) => [x.date_paiement, x.sens === 'entree' ? 'entrée' : 'sortie', x.montant, x.motif, nm(x.membre_id), (data.appels ?? []).find((a) => a.id === x.appel_id)?.motif ?? '', moyen(x.moyen), x.annulee, x.motif_annulation]),
+      ],
+    },
+    {
+      name: 'Appels à cotiser',
+      rows: [['Date', 'Motif', 'Montant par personne', 'Dispensées', 'Annulé', "Motif d'annulation"], ...(data.appels ?? []).map((a) => [a.date, a.motif, a.montant, (a.dispensees ?? []).map(nm).join(', '), a.annulee, a.motif_annulation])],
+    },
     { name: 'Annonces', rows: [['Date', 'Auteur', 'Texte', 'Retirée'], ...data.annonces.map((a) => [a.created_at, a.auteur, a.texte, a.archivee])] },
     {
       name: 'Comptes',

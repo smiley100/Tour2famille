@@ -37,7 +37,7 @@ function hasard(graine: number) {
 }
 
 const CODE = 'TEST-1234';
-const TABLES_ECRITES: TableName[] = ['membres', 'comptes', 'tours', 'presences', 'cotisations', 'amendes', 'demandes', 'annonces', 'comptages', 'reglages'];
+const TABLES_ECRITES: TableName[] = ['membres', 'comptes', 'tours', 'presences', 'cotisations', 'amendes', 'demandes', 'annonces', 'comptages', 'caisse', 'appels', 'reglages'];
 
 function scenario(graine: number, pas: number) {
   const r = hasard(graine);
@@ -125,6 +125,38 @@ function scenario(graine: number, pas: number) {
         return { kind: 'insert', table, row: { id: `an${Math.floor(r() * 1e6)}`, texte: 'Rendez-vous dimanche' } };
       case 'comptages':
         return { kind: 'insert', table, row: { id: `k${Math.floor(r() * 1e6)}`, tour_id: t(), montant_cotisations_attendu: 5000, montant_amendes_attendu: 0, montant_especes_attendu: 5000, montant_especes_compte: montant(), montant_mobile_attendu: 0, montant_mobile_compte: pick([0, montant()]) } };
+      case 'appels':
+        return r() < 0.5 || etat.data.appels.length === 0
+          ? { kind: 'insert', table, row: { id: `ap${Math.floor(r() * 1e6)}`, motif: pick(['Mariage', '', 'Remplir la caisse']), montant: pick([1000, 2000, montant()]), date: date(), dispensees: pick([[], [m()]]) } }
+          : { kind: 'update', table, key: { id: pick(etat.data.appels).id }, patch: pick([{ dispensees: [m()] }, { dispensees: [] }, { annulee: true, motif_annulation: pick(['erreur', '']) }, { annulee: false }, { montant: montant() }, { motif: 'Baptême' }]) };
+      case 'caisse': {
+        const ap = etat.data.appels.length && r() < 0.5 ? pick(etat.data.appels) : null;
+        // la moitié du temps, une écriture bien formée (un versement d'appel, un don, une dépense) : sinon la caisse resterait vide
+        if (r() < 0.5) {
+          const sens = ap ? 'entree' : pick(['entree', 'sortie']);
+          return {
+            kind: 'insert',
+            table,
+            row: { id: `c${Math.floor(r() * 1e6)}`, sens, montant: ap ? ap.montant : pick([500, 1000, 3000, 20000]), motif: ap ? null : 'don', membre_id: ap ? m() : pick([null, m()]), appel_id: ap?.id ?? null, moyen: pick(['especes', 'mobile_money']), date_paiement: '2027-01-10T15:00:00.000Z' },
+          };
+        }
+        return r() < 0.6 || etat.data.caisse.length === 0
+          ? {
+              kind: 'insert',
+              table,
+              row: {
+                id: `c${Math.floor(r() * 1e6)}`,
+                sens: pick(['entree', 'entree', 'sortie', 'autre']),
+                montant: ap && r() < 0.7 ? ap.montant : pick([1000, 3000, 50000, montant()]),
+                motif: pick([null, 'don', 'cadeau']),
+                membre_id: pick([null, m()]),
+                appel_id: ap?.id ?? pick([null, null, 'inconnu']),
+                moyen: pick(['especes', 'mobile_money', null, 'cheque']),
+                date_paiement: pick(['2027-01-10T15:00:00.000Z', '2027-03-14T15:00:00.000Z', null, 'hier']),
+              },
+            }
+          : { kind: 'update', table, key: { id: pick(etat.data.caisse).id }, patch: pick([{ annulee: true, motif_annulation: pick(['erreur', '']) }, { annulee: false }, { montant: montant() }, { membre_id: m() }, { sens: 'sortie' }]) };
+      }
       default:
         return { kind: 'update', table: 'reglages', key: { id: 1 }, patch: pick([{ heure_limite: pick(['12:00', '13:30', '14:00']) }, { amende_retard_1: montant() }, { montant_cotisation: montant() }]) };
     }
@@ -135,8 +167,11 @@ function scenario(graine: number, pas: number) {
   let refusees = 0;
 
   for (let i = 0; i < pas; i++) {
-    const auteur: Compte = pick(comptes());
     const brut = opAuHasard();
+    // la caisse : le plus souvent la trésorière (sinon presque tout serait refusé et la caisse resterait vide)
+    const tresoriere = comptes().find((c) => c.poste === 'tresorerie' && c.poste_valide);
+    const surCaisse = ['caisse', 'appels'].includes((brut as { table?: string }).table ?? '');
+    const auteur: Compte = surCaisse && tresoriere && r() < 0.7 ? tresoriere : pick(comptes());
     const avant = structuredClone(etat.data);
     const journalAvant = etat.journal.length;
 
@@ -175,10 +210,15 @@ function scenario(graine: number, pas: number) {
 describe('invariants : des milliers d’écritures au hasard', () => {
   for (const graine of [1, 2, 3, 42, 2027]) {
     it(`graine ${graine}`, () => {
-      const { acceptees, refusees } = scenario(graine, 1500);
+      const { acceptees, refusees, etat } = scenario(graine, 1500);
       // le test doit vraiment exercer les deux chemins
       expect(acceptees).toBeGreaterThan(100);
       expect(refusees).toBeGreaterThan(100);
+      // … y compris la caisse de la famille : des appels, des versements, des dépenses, des annulations
+      expect(etat.data.appels.length).toBeGreaterThan(3);
+      expect(etat.data.caisse.filter((x) => x.sens === 'entree').length).toBeGreaterThan(3);
+      expect(etat.data.caisse.filter((x) => x.sens === 'sortie').length).toBeGreaterThan(0);
+      expect(etat.data.caisse.filter((x) => x.appel_id).length).toBeGreaterThan(0);
     });
   }
 });

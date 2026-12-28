@@ -98,6 +98,10 @@ function defaults(table: TableName, ctx: ApplyCtx): Row {
       return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now, montant_especes_attendu: null, montant_especes_compte: null, montant_mobile_attendu: null, montant_mobile_compte: null };
     case 'membres':
       return { active: true, date_sortie: null, created_at: ctx.now };
+    case 'caisse':
+      return { motif: null, membre_id: null, appel_id: null, annulee: false, motif_annulation: null, saisie_par: ctx.compteId, created_at: ctx.now };
+    case 'appels':
+      return { dispensees: [], annulee: false, motif_annulation: null, saisie_par: ctx.compteId, created_at: ctx.now };
     case 'tours':
       return { statut: 'a_venir', programme_ambiance: null, compte_rendu: null, montant_cotisation_applique: null, motif_annulation: null, created_at: ctx.now };
     case 'comptes':

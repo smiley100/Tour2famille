@@ -63,6 +63,14 @@ let flushing = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let unsubscribe: (() => void) | null = null;
+/**
+ * Les écritures que le serveur vient d'accepter, pas encore dans notre copie de ses données : on les garde
+ * par-dessus jusqu'au premier rechargement commencé APRÈS leur acceptation. Sans cela, une écriture envoyée
+ * disparaissait de l'écran le temps du rechargement (un appel à cotiser à peine créé, une présence en séance…).
+ * Les rejouer sur des données qui les contiennent déjà ne change rien (insertion déjà là, mise à jour identique).
+ */
+let confirmees: { op: Op; n: number }[] = [];
+let numeroEcriture = 0;
 
 const key = (k: string) => `tdf-${k}-${backend?.mode ?? 'x'}`;
 
@@ -77,7 +85,7 @@ function ctx() {
 
 function recompute(extra: Partial<StoreState> = {}) {
   let data = server;
-  for (const q of queue) {
+  for (const q of [...confirmees, ...queue]) {
     try {
       data = applyOp(data, q.op, ctx());
     } catch {
@@ -127,6 +135,7 @@ function saveSnapshot() {
 export async function startStore(b: Backend, compteId: string | null) {
   if (unsubscribe) unsubscribe();
   backend = b;
+  confirmees = [];
   state = { ...state, compteId };
   // Les modifications pas encore envoyées : on ne les jette JAMAIS sans le dire.
   const brut = localStorage.getItem(key('outbox'));
@@ -195,8 +204,10 @@ function scheduleRefresh(ms: number) {
 
 export async function refresh() {
   if (!backend) return;
+  const avant = numeroEcriture; // ce qui a été accepté jusqu'ici sera dans ce que le serveur renvoie
   try {
     server = await backend.loadAll();
+    confirmees = confirmees.filter((c) => c.n > avant);
     if (backend.photosMeta) majPhotos(backend.photosMeta());
     saveSnapshot();
     recompute({ ready: true, online: true, lastSync: new Date().toISOString(), loadError: null, loadRaison: null });
@@ -275,14 +286,14 @@ async function flush() {
       const envoyes = new Set(lot.map((q) => q.id));
       queue = queue.filter((q) => !envoyes.has(q.id));
       saveQueue();
-      resultats.forEach((r) => {
+      resultats.forEach((r, i) => {
+        if (!r) confirmees.push({ op: lot[i].op, n: ++numeroEcriture });
         if (r) {
           toast(`Modification refusée : ${r}`, 'error');
           noterRefus(r);
         } else wrote = true;
       });
-      if (resultats.some(Boolean)) recompute();
-      set({ pending: queue.length, online: true });
+      recompute({ online: true });
     }
   } finally {
     flushing = false;

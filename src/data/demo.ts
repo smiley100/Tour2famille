@@ -4,9 +4,9 @@ import { ajouterJours, aujourdhui, COULEURS_AVATAR } from '../lib/format';
 import { conflitInteret, peutChangerPhoto, peutEcrire } from '../lib/perms';
 import { cassePar } from '../lib/coherence';
 import { EMPTY_DATA } from '../lib/types';
-import type { Annonce, Compte, Data, Demande, JournalEntry, Membre, Op, Poste, TableName, Tour } from '../lib/types';
+import type { Annonce, Appel, Compte, Data, Demande, JournalEntry, Membre, MouvementCaisse, Op, Poste, TableName, Tour } from '../lib/types';
 
-const DB_KEY = 'tdf-demo-db-v1';
+const DB_KEY = 'tdf-demo-db-v2'; // v2 : avec la caisse de la famille
 const JOURNAL_KEY = 'tdf-demo-journal-v1';
 export const PERSONA_KEY = 'tdf-demo-persona';
 const PHOTOS_KEY = 'tdf-demo-photos';
@@ -137,6 +137,8 @@ export function seed(): Data {
     demandes,
     annonces,
     comptages: [],
+    caisse: [],
+    appels: [],
     reglages: { id: 1, heure_debut: '13:00', heure_limite: '13:30', amende_retard_1: 250, amende_retard_2: 500, montant_cotisation: 2500, amende_absences: null },
   };
   const ctx = { compteId: 'c-secretariat', now };
@@ -181,7 +183,15 @@ export function seed(): Data {
     ...data,
     amendes: data.amendes.map((a) => (a.tour_id === 't1' || (a.tour_id === 't2' && a.membre_id === id('Bineta')) ? { ...a, payee: true, date_paiement: a.created_at } : a)),
   };
-  return data;
+  // La caisse de la famille : un appel à cotiser (versé au tour n°4 par presque toutes), puis une dépense
+  const dateAppel = ajouterJours(dates[2], 3);
+  const appel: Appel = { id: 'ap1', motif: 'Cadeau de mariage de Mariama', montant: 1000, date: dateAppel, dispensees: [id('Seynabou')], annulee: false, motif_annulation: null, saisie_par: 'c-tresorerie', created_at: dateAppel + 'T09:00:00Z' };
+  const pasEncore = [id('Dior'), id('Nafi'), id('Yacine')];
+  const versements: MouvementCaisse[] = membres
+    .filter((m) => m.date_entree <= dateAppel && !appel.dispensees.includes(m.id) && !pasEncore.includes(m.id))
+    .map((m, i) => ({ id: `cv${i + 1}`, sens: 'entree', montant: 1000, motif: null, membre_id: m.id, appel_id: 'ap1', moyen: i % 3 === 0 ? 'mobile_money' : 'especes', date_paiement: dernier + 'T14:00:00Z', annulee: false, motif_annulation: null, saisie_par: 'c-tresorerie', created_at: dernier + 'T14:00:00Z' }));
+  const depense: MouvementCaisse = { id: 'cd1', sens: 'sortie', montant: 8000, motif: 'Achat du cadeau de mariage de Mariama (pagne et bijoux)', membre_id: null, appel_id: null, moyen: 'especes', date_paiement: ajouterJours(dernier, 2) + 'T11:00:00Z', annulee: false, motif_annulation: null, saisie_par: 'c-tresorerie', created_at: ajouterJours(dernier, 2) + 'T11:00:00Z' };
+  return { ...data, appels: [appel], caisse: [...versements, depense] };
 }
 
 function load(): Data {

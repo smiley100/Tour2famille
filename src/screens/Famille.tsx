@@ -781,6 +781,9 @@ const TABLE_LABEL: Record<string, string> = {
   amendes: 'Amendes',
   demandes: 'Demandes',
   annonces: 'Annonces',
+  comptages: 'Comptages',
+  caisse: 'Caisse de la famille',
+  appels: 'Appels à cotiser',
   reglages: 'Réglages',
 };
 const ACTION_LABEL: Record<string, string> = {

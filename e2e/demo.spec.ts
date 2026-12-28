@@ -50,7 +50,7 @@ test('démo · séance : arrivée en retard, cotisation, et la cagnotte suit', a
   const garde = surveiller(page);
   await demo(page, 'c-admin');
   const tour = await page.evaluate(() => {
-    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v1')!);
+    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v2')!);
     return d.tours.find((t: { statut: string }) => t.statut === 'a_venir').id as string;
   });
   await page.goto(`./#/seance/${tour}`);
@@ -96,7 +96,7 @@ test("démo · l'aide à l'installation s'ouvre et « Plus tard » la range", as
 
 const prochainTour = (page: Page) =>
   page.evaluate(() => {
-    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v1')!);
+    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v2')!);
     return d.tours.find((t: { statut: string }) => t.statut === 'a_venir').id as string;
   });
 
@@ -143,7 +143,7 @@ test('démo · dettes : Sokhna ne cotise que pour Oumou (compensation), Awa non 
 test('démo · Bineta règle sa dette : Sokhna cotise de nouveau pour elle', async ({ page }) => {
   const garde = surveiller(page);
   await demo(page, 'c-tresorerie');
-  await page.getByRole('link', { name: /Caisse/ }).or(page.getByRole('button', { name: /Caisse/ })).first().click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Caisse', exact: true }).click();
   await page.getByText('Bineta Ndour').first().click();
   const fiche = page.locator('.panneau');
   await expect(fiche).toContainText('Part de Sokhna (tour n°4)');
@@ -160,7 +160,7 @@ test('démo · Bineta règle sa dette : Sokhna cotise de nouveau pour elle', asy
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const d = JSON.parse(localStorage.getItem('tdf-demo-db-v1')!);
+        const d = JSON.parse(localStorage.getItem('tdf-demo-db-v2')!);
         const c = d.cotisations.find((x: { tour_id: string; membre_id: string }) => x.tour_id === 't4' && x.membre_id === 'm10');
         return [c.montant, c.pour_hote, c.complement, c.complement_pour, c.moyen, c.moyen_complement];
       }),
@@ -174,7 +174,7 @@ test('démo · la séance ne s’ouvre pas avant le jour J', async ({ page }) =>
   const id = await prochainTour(page);
   // la veille du tour
   const veille = await page.evaluate((tid) => {
-    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v1')!);
+    const d = JSON.parse(localStorage.getItem('tdf-demo-db-v2')!);
     return d.tours.find((t: { id: string }) => t.id === tid).date as string;
   }, id);
   await page.clock.setFixedTime(new Date(new Date(veille + 'T12:00:00Z').getTime() - 86400000));
@@ -182,6 +182,6 @@ test('démo · la séance ne s’ouvre pas avant le jour J', async ({ page }) =>
   await page.reload();
   await expect(page.getByText(/s'ouvrent le jour du tour/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Là ✓' })).toHaveCount(0);
-  const statut = await page.evaluate((tid) => JSON.parse(localStorage.getItem('tdf-demo-db-v1')!).tours.find((t: { id: string }) => t.id === tid).statut, id);
+  const statut = await page.evaluate((tid) => JSON.parse(localStorage.getItem('tdf-demo-db-v2')!).tours.find((t: { id: string }) => t.id === tid).statut, id);
   expect(statut).toBe('a_venir');
 });

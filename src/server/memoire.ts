@@ -20,6 +20,8 @@ export function etatVide(codeFamille = 'TEST-1234'): EtatMemoire {
 }
 
 export function stockageMemoire(etat: EtatMemoire, apresEcriture?: () => void): Stockage {
+  // un fichier d'une version précédente n'a pas les nouvelles tables : elles commencent vides
+  etat.data = { ...structuredClone(EMPTY_DATA), ...etat.data };
   const echecs = new Map<string, number>();
   const cache = new Map<string, { v: string; fin: number }>();
   return {

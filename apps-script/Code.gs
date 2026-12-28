@@ -140,6 +140,31 @@ var TDF = (() => {
     if (complement) res.push({ jour: c.date_complement.slice(0, 10), montant: complement, moyen: (_e = c.moyen_complement) != null ? _e : "especes" });
     return res;
   }
+  function soldeCaisse(data) {
+    var _a;
+    const s = { total: 0, especes: 0, mobile: 0, amendes: 0, entrees: 0, sorties: 0 };
+    const ajouter = (montant, moyen) => {
+      s.total += montant;
+      if (moyen === "mobile_money") s.mobile += montant;
+      else s.especes += montant;
+    };
+    for (const a of data.amendes) {
+      if (!a.payee || a.annulee || !a.montant) continue;
+      s.amendes += a.montant;
+      ajouter(a.montant, a.moyen);
+    }
+    for (const m of (_a = data.caisse) != null ? _a : []) {
+      if (m.annulee || !m.montant) continue;
+      if (m.sens === "entree") {
+        s.entrees += m.montant;
+        ajouter(m.montant, m.moyen);
+      } else {
+        s.sorties += m.montant;
+        ajouter(-m.montant, m.moyen);
+      }
+    }
+    return s;
+  }
   function seanceDeComptage(data, jour) {
     var _a;
     return (_a = trierTours(data.tours.filter((t) => t.statut !== "annule")).find((t) => t.date >= jour)) != null ? _a : null;
@@ -202,6 +227,8 @@ var TDF = (() => {
     demandes: [],
     annonces: [],
     comptages: [],
+    caisse: [],
+    appels: [],
     reglages: DEFAULT_REGLAGES
   };
   var TABLE_KEYS = {
@@ -214,6 +241,8 @@ var TDF = (() => {
     demandes: ["id"],
     annonces: ["id"],
     comptages: ["id"],
+    caisse: ["id"],
+    appels: ["id"],
     reglages: ["id"]
   };
 
@@ -296,6 +325,10 @@ var TDF = (() => {
         return { commentaire: null, saisie_par: ctx.compteId, created_at: ctx.now, montant_especes_attendu: null, montant_especes_compte: null, montant_mobile_attendu: null, montant_mobile_compte: null };
       case "membres":
         return { active: true, date_sortie: null, created_at: ctx.now };
+      case "caisse":
+        return { motif: null, membre_id: null, appel_id: null, annulee: false, motif_annulation: null, saisie_par: ctx.compteId, created_at: ctx.now };
+      case "appels":
+        return { dispensees: [], annulee: false, motif_annulation: null, saisie_par: ctx.compteId, created_at: ctx.now };
       case "tours":
         return { statut: "a_venir", programme_ambiance: null, compte_rendu: null, montant_cotisation_applique: null, motif_annulation: null, created_at: ctx.now };
       case "comptes":
@@ -442,6 +475,8 @@ var TDF = (() => {
       case "reglages":
         return d.tresorerie ? null : refus("trésorerie");
       case "comptages":
+      case "caisse":
+      case "appels":
         return d.tresorerie ? null : refus("trésorerie");
       case "annonces":
         return d.communication ? null : refus("communication");
@@ -465,7 +500,7 @@ var TDF = (() => {
     return null;
   }
   function conflitInteret(data, c, op) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     const place = placeOccupee(data, op);
     if (place) return place;
     if (op.kind === "update" && op.table === "comptes" && op.patch.membre_id && data.comptes.some((x) => x.id !== op.key.id && x.membre_id === op.patch.membre_id))
@@ -480,8 +515,21 @@ var TDF = (() => {
       const touche = op.kind === "update" ? "annulee" in op.patch || "montant" in op.patch : op.row.annulee === true;
       if (moi && cible === moi && touche) return "Tu ne peux pas annuler ou changer ta propre amende : demande à l’administratrice.";
     }
+    if (op.table === "caisse") {
+      const x = op.kind === "update" ? data.caisse.find((y) => y.id === op.key.id) : void 0;
+      const cible = op.kind === "update" ? x == null ? void 0 : x.membre_id : op.row.membre_id;
+      if (moi && cible === moi) {
+        if (op.kind === "update") return "Tu ne peux pas annuler un mouvement de la caisse qui te concerne : demande à l’administratrice.";
+        if (op.row.sens === "sortie") return "Une dépense de la caisse à ton nom : l’administratrice s’en charge.";
+      }
+    }
+    if (op.table === "appels" && op.kind === "update" && "dispensees" in op.patch && moi) {
+      const avant = (_c = (_b = data.appels.find((y) => y.id === op.key.id)) == null ? void 0 : _b.dispensees) != null ? _c : [];
+      const apres = Array.isArray(op.patch.dispensees) ? op.patch.dispensees : [];
+      if (avant.includes(moi) !== apres.includes(moi)) return "Tu ne peux pas te dispenser toi-même d’un appel à cotiser : demande à l’administratrice.";
+    }
     if (op.table === "demandes") {
-      const cible = op.kind === "update" ? (_b = ligne("demandes", op.key.id)) == null ? void 0 : _b.membre_id : op.row.membre_id;
+      const cible = op.kind === "update" ? (_d = ligne("demandes", op.key.id)) == null ? void 0 : _d.membre_id : op.row.membre_id;
       const decide = op.kind === "update" ? "statut" in op.patch : !!op.row.statut && op.row.statut !== "en_attente";
       if (moi && cible === moi && decide) return "Tu ne peux pas décider de ta propre demande : l’administratrice s’en charge.";
     }
@@ -497,8 +545,15 @@ var TDF = (() => {
     return null;
   }
   function paiementVerrouille(data, op) {
-    if (op.kind === "rpc" || op.table !== "amendes" && op.table !== "cotisations") return null;
+    if (op.kind === "rpc" || op.table !== "amendes" && op.table !== "cotisations" && op.table !== "caisse") return null;
     const msg = (s) => `Ce paiement est déjà dans le comptage de la séance n°${s.numero} (${s.date.split("-").reverse().join("/")}) : seule l’administratrice peut le retirer ou le changer.`;
+    if (op.table === "caisse") {
+      if (op.kind !== "update") return null;
+      const x = data.caisse.find((y) => y.id === op.key.id);
+      if (!x || x.sens !== "entree" || x.annulee || !op.patch.annulee) return null;
+      const s = dejaCompte(data, x.date_paiement);
+      return s ? msg(s) : null;
+    }
     if (op.table === "amendes") {
       if (op.kind !== "update") return null;
       const a = data.amendes.find((x) => x.id === op.key.id);
@@ -558,7 +613,7 @@ var TDF = (() => {
   var DATE = /^\d{4}-\d{2}-\d{2}$/;
   var MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
   function problemes(d) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
     const res = [];
     const p = (cle, message) => res.push({ cle, message });
     const membres = new Map(d.membres.map((m) => [m.id, m]));
@@ -639,6 +694,37 @@ var TDF = (() => {
       for (const t of x.tours) if (!tours.has(t)) p(`demande-tour:${x.id}:${t}`, "Une demande porte sur un tour qui n’existe pas.");
     }
     for (const c of (_i = d.comptages) != null ? _i : []) if (!tours.has(c.tour_id)) p(`comptage-tour:${c.id}`, "Un comptage est rattaché à un tour qui n’existe pas.");
+    const appels = new Map(((_j = d.appels) != null ? _j : []).map((a) => [a.id, a]));
+    for (const a of (_k = d.appels) != null ? _k : []) {
+      if (!String((_l = a.motif) != null ? _l : "").trim()) p(`appel-motif:${a.id}`, "Un appel à cotiser doit dire pourquoi (le motif).");
+      if (!(Number.isInteger(a.montant) && a.montant > 0)) p(`appel-montant:${a.id}`, "Le montant d’un appel à cotiser doit être un nombre entier de FCFA, positif.");
+      if (!DATE.test((_m = a.date) != null ? _m : "")) p(`appel-date:${a.id}`, "La date de l’appel à cotiser est invalide.");
+      for (const m of (_n = a.dispensees) != null ? _n : []) if (!membres.has(m)) p(`appel-dispense:${a.id}:${m}`, "Une personne dispensée de l’appel n’existe pas.");
+    }
+    const versees = /* @__PURE__ */ new Set();
+    for (const x of (_o = d.caisse) != null ? _o : []) {
+      if (x.sens !== "entree" && x.sens !== "sortie") p(`caisse-sens:${x.id}`, "Un mouvement de la caisse est une entrée ou une sortie.");
+      if (!(Number.isInteger(x.montant) && x.montant > 0)) p(`caisse-montant:${x.id}`, "Le montant doit être un nombre entier de FCFA, positif.");
+      if (x.moyen !== "especes" && x.moyen !== "mobile_money") p(`caisse-moyen:${x.id}`, "Dis si l’argent est en espèces ou par mobile money.");
+      if (!MOMENT.test((_p = x.date_paiement) != null ? _p : "")) p(`caisse-date:${x.id}`, "Un mouvement de la caisse doit avoir sa date.");
+      if (x.membre_id && !membres.has(x.membre_id)) p(`caisse-membre:${x.id}`, "Ce mouvement de la caisse est noté au nom d’une personne qui n’existe pas.");
+      const appel = x.appel_id ? appels.get(x.appel_id) : void 0;
+      if (x.appel_id && !appel) p(`caisse-appel:${x.id}`, "Ce versement répond à un appel à cotiser qui n’existe pas.");
+      if (!x.appel_id && !String((_q = x.motif) != null ? _q : "").trim()) p(`caisse-motif:${x.id}`, x.sens === "sortie" ? "Une dépense doit dire à quoi sert l’argent (le motif)." : "Une entrée doit dire d’où vient l’argent (le motif).");
+      if (appel && x.sens === "sortie") p(`caisse-appel-sortie:${x.id}`, "Une dépense ne répond pas à un appel à cotiser.");
+      if (appel && x.sens === "entree" && !x.annulee) {
+        const m = x.membre_id ? membres.get(x.membre_id) : void 0;
+        if (!m) p(`caisse-appel-qui:${x.id}`, "Un versement pour un appel à cotiser doit dire qui a versé.");
+        else {
+          if (!membreALaDate(m, appel.date)) p(`caisse-appel-hors:${x.id}`, `${m.nom} ne faisait pas partie de la famille au moment de l’appel « ${appel.motif} ».`);
+          if (((_r = appel.dispensees) != null ? _r : []).includes(m.id)) p(`caisse-appel-dispense:${appel.id}:${m.id}`, `${m.nom} est dispensée de l’appel « ${appel.motif} » : annule d’abord son versement, ou retire la dispense.`);
+          const k = appel.id + "/" + m.id;
+          if (versees.has(k)) p(`caisse-appel-double:${k}`, `${m.nom} a déjà versé pour l’appel « ${appel.motif} ».`);
+          versees.add(k);
+        }
+        if (x.montant !== appel.montant) p(`caisse-appel-montant:${x.id}`, `L’appel « ${appel.motif} » est de ${appel.montant} FCFA par personne.`);
+      }
+    }
     const r = d.reglages;
     if (r.heure_limite <= r.heure_debut) p("reglages-heures", "L’heure limite doit être après l’heure de début.");
     if (r.amende_retard_2 < r.amende_retard_1) p("reglages-retard", "L’amende après l’heure limite doit être au moins égale à la première.");
@@ -652,7 +738,7 @@ var TDF = (() => {
     annule: ["annule"]
   };
   function transitionsInterdites(avant, apres, aujourdhui) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     const res = [];
     const toursAvant = new Map(avant.tours.map((t) => [t.id, t]));
     const avantJourJ = (t) => !!aujourdhui && t.date > aujourdhui;
@@ -728,6 +814,31 @@ var TDF = (() => {
         if (x.moyen_complement && x.moyen_complement !== "especes" && x.moyen_complement !== "mobile_money") res.push({ cle: `cot-moyen:${t.id}`, message: "Moyen de paiement inconnu." });
       }
     }
+    const caisseAvant = new Map(((_d = avant.caisse) != null ? _d : []).map((x) => [x.id, x]));
+    for (const x of (_e = apres.caisse) != null ? _e : []) {
+      const a = caisseAvant.get(x.id);
+      if (!a) {
+        const appel = x.appel_id ? ((_f = apres.appels) != null ? _f : []).find((y) => y.id === x.appel_id) : void 0;
+        if ((appel == null ? void 0 : appel.annulee) && !x.annulee) res.push({ cle: `caisse-appel-annule:${x.id}`, message: `L’appel « ${appel.motif} » est annulé : on n’y verse plus.` });
+        continue;
+      }
+      const change = ["sens", "montant", "motif", "membre_id", "appel_id", "moyen", "date_paiement"].some((k) => a[k] !== x[k]);
+      if (change) res.push({ cle: `caisse-fige:${x.id}`, message: "Un mouvement de la caisse ne se modifie pas : annule-le (avec le motif) et refais le bon." });
+      if (a.annulee && !x.annulee) res.push({ cle: `caisse-desannule:${x.id}`, message: "Un mouvement annulé le reste : refais-en un nouveau." });
+      if (!a.annulee && x.annulee && !String((_g = x.motif_annulation) != null ? _g : "").trim()) res.push({ cle: `caisse-motif-annulation:${x.id}`, message: "Dis pourquoi tu annules ce mouvement." });
+    }
+    const appelsAvant = new Map(((_h = avant.appels) != null ? _h : []).map((x) => [x.id, x]));
+    for (const x of (_i = apres.appels) != null ? _i : []) {
+      const a = appelsAvant.get(x.id);
+      if (!a) continue;
+      if (a.montant !== x.montant || a.date !== x.date) res.push({ cle: `appel-fige:${x.id}`, message: "Le montant et la date d’un appel à cotiser ne changent plus : annule-le et fais-en un nouveau." });
+      if (a.annulee && !x.annulee) res.push({ cle: `appel-desannule:${x.id}`, message: "Un appel annulé le reste : fais-en un nouveau." });
+      if (!a.annulee && x.annulee && !String((_j = x.motif_annulation) != null ? _j : "").trim()) res.push({ cle: `appel-motif-annulation:${x.id}`, message: "Dis pourquoi tu annules cet appel." });
+    }
+    const soldeAvant = soldeCaisse(avant).total;
+    const soldeApres = soldeCaisse(apres).total;
+    if (soldeApres < 0 && soldeApres < soldeAvant)
+      res.push({ cle: "caisse-negative", message: `La caisse de la famille n’a que ${Math.max(0, soldeAvant)} FCFA : cette sortie (ou ce remboursement) la mettrait à ${soldeApres} FCFA.` });
     const comptesAvant = new Map(avant.comptes.map((c) => [c.id, c]));
     for (const c of apres.comptes) {
       const a = comptesAvant.get(c.id);
@@ -820,6 +931,21 @@ var TDF = (() => {
       ["montant_mobile_attendu", "n"],
       ["montant_mobile_compte", "n"]
     ],
+    caisse: [
+      ["id", "s"],
+      ["sens", "s"],
+      ["montant", "n"],
+      ["motif", "s"],
+      ["membre_id", "s"],
+      ["appel_id", "s"],
+      ["moyen", "s"],
+      ["date_paiement", "s"],
+      ["annulee", "b"],
+      ["motif_annulation", "s"],
+      ["saisie_par", "s"],
+      ["created_at", "s"]
+    ],
+    appels: [["id", "s"], ["motif", "s"], ["montant", "n"], ["date", "s"], ["dispensees", "j"], ["annulee", "b"], ["motif_annulation", "s"], ["saisie_par", "s"], ["created_at", "s"]],
     reglages: [["id", "n"], ["heure_debut", "s"], ["heure_limite", "s"], ["amende_retard_1", "n"], ["amende_retard_2", "n"], ["montant_cotisation", "n"], ["amende_absences", "n"]]
   };
   var JOURNAL_COLS = ["id", "created_at", "auteur_id", "auteur_nom", "action", "table_nom", "ligne_id", "ancienne", "nouvelle"];
@@ -830,6 +956,8 @@ var TDF = (() => {
     "cotisations.moyen": ["especes", "mobile_money", null],
     "cotisations.moyen_complement": ["especes", "mobile_money", null],
     "amendes.moyen": ["especes", "mobile_money", null],
+    "caisse.moyen": ["especes", "mobile_money", null],
+    "caisse.sens": ["entree", "sortie"],
     "tours.statut": ["a_venir", "en_cours", "termine", "annule"],
     "amendes.type": ["retard", "absences", "autre"],
     "demandes.type": ["permission", "autre"],
@@ -846,7 +974,9 @@ var TDF = (() => {
     amendes: ["membre_id", "type"],
     demandes: ["membre_id"],
     annonces: ["texte"],
-    comptages: ["tour_id", "montant_especes_compte", "montant_mobile_compte"]
+    comptages: ["tour_id", "montant_especes_compte", "montant_mobile_compte"],
+    caisse: ["sens", "montant", "moyen", "date_paiement"],
+    appels: ["motif", "montant", "date"]
   };
   function convertir(v, t) {
     if (t === "b") return v === true || v === "oui" || v === "TRUE" || v === "true" || v === 1;

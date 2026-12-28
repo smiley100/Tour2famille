@@ -4,17 +4,18 @@ import { EnTete } from '../components/EnTete';
 import { CotisationsNonVersees, DemandesRecentes, HistoriqueAmendes, LigneAmende, libelleTour } from './Accueil';
 import { useApp } from '../data/hooks';
 import { ComptageArgent } from './Comptage';
+import { AppelsNonVerses, VueCaisseFamille } from './CaisseFamille';
 import { mutate } from '../data/store';
 import { aller } from '../lib/nav';
 import { dateCourte, fcfa, uuid } from '../lib/format';
-import { analyseAbsences, cotisationsDues, rattrapage, nomMembre, soldeMembre, trierMembres, trierTours, type CasAbsences } from '../lib/rules';
+import { analyseAbsences, cotisationsDues, rattrapage, nomMembre, soldeCaisse, soldeMembre, trierMembres, trierTours, type CasAbsences } from '../lib/rules';
 import type { Amende, Membre, Moyen } from '../lib/types';
 
-type Vue = 'membres' | 'amendes' | 'demandes';
+type Vue = 'membres' | 'amendes' | 'demandes' | 'caisse';
 
 export function Caisse({ vue: vueInitiale }: { vue?: string }) {
   const { data, droits } = useApp();
-  const vue: Vue = vueInitiale === 'amendes' || vueInitiale === 'demandes' ? vueInitiale : 'membres';
+  const vue: Vue = vueInitiale === 'amendes' || vueInitiale === 'demandes' || vueInitiale === 'caisse' ? vueInitiale : 'membres';
   const [sheet, setSheet] = useState<null | 'reglages' | 'demande' | 'amende' | 'comptage'>(null);
   // le tour en cours, sinon le dernier terminé
   const tourACompter = trierTours(data.tours.filter((t) => t.statut === 'en_cours'))[0] ?? trierTours(data.tours.filter((t) => t.statut === 'termine')).at(-1) ?? null;
@@ -26,11 +27,11 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
   const calc = useMemo(() => {
     const cotDues = cotisationsDues(data);
     const soldes = trierMembres(data.membres).map((m) => ({ m, s: soldeMembre(data, m.id, cotDues) }));
-    const encaisse = soldes.reduce((s, x) => s + x.s.paye, 0);
+    const caisse = soldeCaisse(data).total;
     const reste = soldes.reduce((s, x) => s + x.s.du, 0);
     const aFixer = soldes.reduce((s, x) => s + x.s.aFixer, 0);
     const cas = analyseAbsences(data).cas.filter((c) => !c.amende);
-    return { cotDues, soldes, encaisse, reste, aFixer, cas };
+    return { cotDues, soldes, caisse, reste, aFixer, cas };
   }, [data]);
 
   const anneesAmendes = [...new Set(data.amendes.map((a) => Number(a.created_at.slice(0, 4))))].sort((a, b) => b - a);
@@ -44,10 +45,10 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
       <EnTete titre="La caisse 💰" sous="Cotisations, amendes et demandes" />
       <div className="contenu remonte">
         <div className="grand-total">
-          <div className="carte">
-            <b className="montant-vert">{fcfa(calc.encaisse)}</b>
-            <span className="petit gras texte-doux">Total encaissé</span>
-          </div>
+          <button className="carte cliquable" onClick={() => aller('caisse/caisse')} aria-label="Voir la caisse de la famille">
+            <b className="montant-vert">{fcfa(calc.caisse)}</b>
+            <span className="petit gras texte-doux">💰 Dans la caisse de la famille</span>
+          </button>
           <div className="carte">
             <b className={calc.reste ? 'montant-corail' : 'montant-vert'}>{fcfa(calc.reste)}</b>
             <span className="petit gras texte-doux">Reste à encaisser{calc.aFixer ? ` (+ ${calc.aFixer} à fixer)` : ''}</span>
@@ -85,6 +86,7 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
               ['membres', 'Par membre'],
               ['amendes', 'Amendes'],
               ['demandes', 'Demandes'],
+              ['caisse', 'Caisse'],
             ] as [Vue, string][]
           ).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={vue === k} className={vue === k ? 'active' : ''} onClick={() => aller(`caisse/${k}`)}>
@@ -153,6 +155,8 @@ export function Caisse({ vue: vueInitiale }: { vue?: string }) {
             )}
           </section>
         )}
+
+        {vue === 'caisse' && <VueCaisseFamille />}
 
         {vue === 'demandes' && (
           <section className="carte">
@@ -338,6 +342,8 @@ function DetailMembre({ m, onFermer }: { m: Membre | null; onFermer: () => void 
           })}
         </div>
       )}
+      <h3>Appels à cotiser non versés</h3>
+      <AppelsNonVerses m={m} />
       <h3>Amendes non payées</h3>
       {s.amendesDues.length === 0 ? <Vide>Aucune amende en attente 🎉</Vide> : <div className="liste">{s.amendesDues.map((a) => <LigneAmende key={a.id} a={a} actions={droits.tresorerie && <ActionsAmende a={a} />} />)}</div>}
       <h3>Historique de ses amendes</h3>

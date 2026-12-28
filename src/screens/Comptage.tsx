@@ -104,6 +104,7 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
           Cotisations {fcfa(att.cotisationsEspeces)}
           {att.amendesEspeces > 0 && ` + amendes ${fcfa(att.amendesEspeces)}`}
           {att.rattrapagesEspeces > 0 && ` + dettes d'anciens tours ${fcfa(att.rattrapagesEspeces)}`}
+          {att.caisseEspeces > 0 && ` + versements à la caisse ${fcfa(att.caisseEspeces)}`}
         </div>
         <Champ label="Billets et pièces comptés (FCFA)">
           <input className="input input-gros" inputMode="numeric" value={esp} onChange={saisie(setEsp)} placeholder="Ex. 25 000" />
@@ -120,7 +121,7 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
           {viaMobile.length === 0
             ? 'Personne n’a été cochée « mobile money ».'
             : viaMobile
-                .map((e) => `${e.quoi === 'amende' ? 'amende ' : e.tour_id !== tour.id ? 'dette ' : ''}${nomMembre(data, e.membre_id)} (${fcfa(e.montant)})`)
+                .map((e) => `${e.quoi === 'amende' ? 'amende ' : e.quoi === 'caisse' ? 'caisse ' : e.tour_id !== tour.id ? 'dette ' : ''}${e.membre_id ? nomMembre(data, e.membre_id) : e.mouvement?.motif ?? ''} (${fcfa(e.montant)})`)
                 .join(' · ')}
         </div>
         <Champ label="Reçu sur le téléphone (FCFA)">
@@ -140,7 +141,7 @@ export function ComptageArgent({ ouvert, onFermer, tour }: { ouvert: boolean; on
             <b className="montant-vert">{fcfa(h.recu)}</b>
           </div>
         ))}
-        <div className="texte-doux petit">Les amendes restent dans la caisse de la famille.</div>
+        <div className="texte-doux petit">Les amendes et les versements à la caisse (appels, dons) restent dans la caisse de la famille.</div>
         {att.rattrapages.length > 0 && (
           <div className="petit" style={{ marginTop: 6 }}>
             <b>Dettes d'anciens tours réglées depuis la dernière séance</b> (à remettre aux hôtes de ces tours) :
